@@ -29,6 +29,7 @@ export type SettingSearchId =
   | "launcher.disableAnimations"
   | "launcher.hideBanners"
   | "launcher.backgroundAnimation"
+  | "launcher.winterSnow"
   | "launcher.disableThematicDecorations"
   | "launcher.language"
   | "launcher.accentColor"
@@ -240,6 +241,15 @@ export const SETTING_SEARCH_CATALOG: SettingSearchDef[] = [
       "settings.section.appearance",
       "settings.launcher.backgroundAnimation.label",
       "settings.launcher.backgroundAnimation.hint",
+    ],
+  },
+  {
+    id: "launcher.winterSnow",
+    tab: "launcher",
+    keys: [
+      "settings.section.appearance",
+      "settings.launcher.winterSnow.label",
+      "settings.launcher.winterSnow.hint",
     ],
   },
   {

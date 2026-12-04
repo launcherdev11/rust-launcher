@@ -428,6 +428,13 @@
         "label": "Fondo animado:",
         "hint": "Movimiento lento de los destellos de color del fondo. Desactívalo si el launcher sobrecarga tu GPU."
       },
+      "winterSnow": {
+        "label": "Nieve en el lanzador",
+        "hint": "El efecto se activa en diciembre.",
+        "off": "Desactivada",
+        "falling": "Nevada",
+        "accumulating": "Nevada con acumulación"
+      },
       "disableThematicDecorations": {
         "label": "Diseño temático",
         "hint": "Oculta la decoración estacional del lanzador (disponible del 1 de octubre al 1 de noviembre)."

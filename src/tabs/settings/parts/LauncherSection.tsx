@@ -359,6 +359,7 @@ export function LauncherSection({ ctx }: Props) {
               "launcher.backgroundAnimation",
               "launcher.disableAnimations",
               "launcher.hideBanners",
+              "launcher.winterSnow",
             ) ||
               (seasonalThemeActive &&
                 showSetting("launcher.disableThematicDecorations"))) && (
@@ -613,6 +614,24 @@ export function LauncherSection({ ctx }: Props) {
                     value={!(settings?.show_launcher_banners ?? true)}
                     onChange={(v) => updateSettings({ show_launcher_banners: !v })}
                   />
+                )}
+                {showSetting("launcher.winterSnow") && (
+                  <SettingsRow
+                    label={tt("settings.launcher.winterSnow.label")}
+                    hint={tt("settings.launcher.winterSnow.hint")}
+                    htmlFor="winter-snow-select"
+                  >
+                    <SettingsSelect
+                      id="winter-snow-select"
+                      className="w-full sm:w-48"
+                      value={settings?.winter_snow_mode ?? "falling"}
+                      options={(["off", "falling", "accumulating"] as const).map((mode) => ({
+                        value: mode,
+                        label: tt("settings.launcher.winterSnow." + mode),
+                      }))}
+                      onChange={(mode) => updateSettings({ winter_snow_mode: mode })}
+                    />
+                  </SettingsRow>
                 )}
                 {seasonalThemeActive && showSetting("launcher.disableThematicDecorations") && (
                   <SettingsSwitchRow

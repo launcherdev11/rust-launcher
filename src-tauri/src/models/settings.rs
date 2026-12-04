@@ -59,6 +59,7 @@ pub struct Settings {
 
     #[serde(default)]
     pub thematic_decorations_disabled: bool,
+    pub winter_snow_mode: String,
 
     #[serde(default = "default_show_launcher_banners")]
     pub show_launcher_banners: bool,
@@ -167,6 +168,7 @@ impl Default for Settings {
             animations_disabled: false,
             background_animation_disabled: false,
             thematic_decorations_disabled: false,
+            winter_snow_mode: "falling".into(),
             show_launcher_banners: true,
             interface_language: "ru".to_string(),
             background_accent_color: "#ffffff".to_string(),

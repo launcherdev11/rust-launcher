@@ -410,6 +410,13 @@
         "label": "Animated background:",
         "hint": "Slow movement of the coloured glow behind the interface. Turn off if the launcher feels heavy on your GPU."
       },
+      "winterSnow": {
+        "label": "Launcher snow",
+        "hint": "The effect runs in December.",
+        "off": "Off",
+        "falling": "Falling snow",
+        "accumulating": "Falling and settling snow"
+      },
       "disableThematicDecorations": {
         "label": "Thematic design:",
         "hint": ""
