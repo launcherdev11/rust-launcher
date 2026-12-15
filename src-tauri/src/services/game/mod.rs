@@ -28,6 +28,7 @@ pub mod nickname;
 pub mod run_history;
 pub mod runtime;
 pub mod options_txt;
+pub mod playtime;
 pub mod profiles;
 pub mod external_import;
 pub mod profile_backups;

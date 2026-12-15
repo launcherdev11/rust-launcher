@@ -19,6 +19,10 @@ export type PlatformUser = {
   nickname: string;
   email?: string | null;
   is_sponsor?: boolean;
+  skin_provider?: "ely" | "minecraft" | null;
+  ely_username?: string | null;
+  ely_uuid?: string | null;
+  mc_uuid?: string | null;
 };
 
 export const API_AUTH_CHANGED_EVENT = "mc16launcher:api-auth-changed";
@@ -160,12 +164,11 @@ export async function linkIdentity(input: {
   provider_uuid: string;
   provider_username?: string | null;
   provider_access_token: string;
-  provider_client_token?: string | null;
-}): Promise<void> {
+}, accessToken: string): Promise<void> {
   await apiFetch("/identities/link", {
     method: "POST",
     body: JSON.stringify(input),
-  });
+  }, accessToken);
 }
 
 function persistNickname(nickname: string) {

@@ -265,14 +265,16 @@
 
 
 .menu-banner {
-  /* Height tracks banner width so the crop stays stable at any window size. */
+  /* 4:1 matches news banner assets (e.g. 1600×400); capped so it can't eat the home grid. */
   container-type: inline-size;
   position: relative;
   display: flex;
   width: 100%;
-  height: clamp(6.5rem, 20vh, 17.5rem);
-  height: clamp(6.5rem, 22cqi, 17.5rem);
-  flex-shrink: 0;
+  aspect-ratio: 4 / 1;
+  height: auto;
+  max-height: min(15rem, 30%);
+  min-height: 5.5rem;
+  flex-shrink: 1;
   overflow: hidden;
   border-radius: var(--r-panel, 1.125rem);
   border: 1px solid var(--shell-line);
@@ -280,9 +282,8 @@
 }
 
 .menu-banner--compact {
-  height: clamp(5.5rem, 18vh, 15rem);
-  height: clamp(5.5rem, 20cqi, 15rem);
-  max-height: min(15rem, 42%);
+  max-height: min(12rem, 42%);
+  min-height: 4.5rem;
 }
 
 .menu-banner-content {

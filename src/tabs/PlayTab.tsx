@@ -355,8 +355,8 @@ export function PlayTab({
   }, [isVersionDropdownOpen, filteredVersions.length]);
 
   const bannerClass = fillPane
-    ? "menu-banner menu-banner--compact mt-auto"
-    : "menu-banner mt-auto";
+    ? "menu-banner menu-banner--compact"
+    : "menu-banner";
 
   const controlsClass = fillPane
     ? "relative mt-2 w-full shrink-0"
@@ -365,9 +365,7 @@ export function PlayTab({
   const homeEmpty = (
     <div
       data-tour-id="tour-profiles"
-      className={`glass-panel flex w-full flex-col items-center justify-center gap-4 px-6 py-10 text-center ${
-        fillPane ? "min-h-0 flex-1" : "min-h-[16rem]"
-      }`}
+      className="glass-panel flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-4 px-6 py-10 text-center"
     >
       <img
         src="/launcher-assets/modpack_icon.svg"
@@ -402,13 +400,9 @@ export function PlayTab({
   const homeCards = (
     <div
       data-tour-id="tour-profiles"
-      className={
-        fillPane
-          ? "flex min-h-0 w-full flex-1 flex-col gap-2"
-          : "flex min-h-0 w-full flex-col gap-2"
-      }
+      className="flex min-h-0 w-full flex-1 flex-col gap-2"
     >
-      <div className="flex items-center justify-between px-1">
+      <div className="flex shrink-0 items-center justify-between px-1">
         <h3 className="text-sm font-semibold tracking-tight text-white/80">
           {tt("play.home.recentTitle")}
         </h3>
@@ -427,7 +421,7 @@ export function PlayTab({
         className={
           fillPane
             ? "grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2"
-            : "custom-scrollbar grid min-h-0 grid-cols-2 gap-2 overflow-y-auto sm:gap-3"
+            : "custom-scrollbar grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto sm:gap-3"
         }
       >
         {Array.from({ length: 4 }, (_, index) => {
@@ -602,9 +596,7 @@ export function PlayTab({
         </div>
       )}
     </div>
-  ) : (
-    <div className="mt-auto" aria-hidden="true" />
-  );
+  ) : null;
 
   const shell = (
     <>

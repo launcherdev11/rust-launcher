@@ -13,6 +13,7 @@ use crate::services::game::worlds::nbt;
 
 const BASELINE_FILE: &str = "world_stats_baseline.json";
 
+const PLAY_TICKS: &str = "session:play_ticks";
 const MINED_ALL: &str = "mined:_all";
 const DRAGON_KILLS: &str = "killed:ender_dragon";
 const HARDCORE_DRAGON_KILLS: &str = "hardcore:killed:ender_dragon";
@@ -84,6 +85,7 @@ const LEGACY: &[(&str, &str)] = &[
     ("stat.useItem.minecraft.totem_of_undying", "used:totem_of_undying"),
     ("stat.damageDealt", "custom:damage_dealt"),
     ("stat.deaths", "custom:deaths"),
+    ("stat.playOneMinute", PLAY_TICKS),
     ("stat.timeSinceDeath", TIME_SINCE_DEATH),
     ("stat.fallOneCm", "custom:fall_one_cm"),
     ("stat.cakeSlicesEaten", "custom:eat_cake_slice"),
@@ -124,7 +126,7 @@ struct WorldSnapshot {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Baseline {
+pub(crate) struct Baseline {
     saves_dir: PathBuf,
     uuid: String,
     worlds: BTreeMap<String, WorldSnapshot>,
@@ -158,6 +160,10 @@ fn read_modern_stats(stats: &serde_json::Map<String, Value>, out: &mut BTreeMap<
                 add(out, MINED_ALL, value);
             }
             let Some(id) = strip_ns(id) else { continue };
+            if category == "custom" && matches!(id, "play_time" | "play_one_minute") {
+                out.insert(PLAY_TICKS.to_string(), value);
+                continue;
+            }
             if category == "custom" && id == "time_since_death" {
                 add(out, TIME_SINCE_DEATH, value);
                 continue;
@@ -233,6 +239,7 @@ fn read_player_file(world: &Path, kind: &str, uuid: &str) -> Option<String> {
 
 fn snapshot_world(world: &Path, uuid: &str) -> Option<WorldSnapshot> {
     let raw = read_player_file(world, "stats", uuid)?;
+    serde_json::from_str::<serde_json::Map<String, Value>>(&raw).ok()?;
     let mut values = parse_stats(&raw);
     if let Some(adv) = read_player_file(world, "advancements", uuid) {
         if adventuring_time_done(&adv) {
@@ -265,15 +272,15 @@ fn diff(
     before: &BTreeMap<String, WorldSnapshot>,
     after: &BTreeMap<String, WorldSnapshot>,
 ) -> BTreeMap<String, i64> {
-    let empty = WorldSnapshot::default();
+
     let mut out = BTreeMap::new();
     for (name, now) in after {
-        let prev = before.get(name).unwrap_or(&empty);
+        let Some(prev) = before.get(name) else { continue };
         if now.excluded || prev.excluded || prev == now {
             continue;
         }
         for (key, value) in &now.values {
-            if key.starts_with("max:") {
+            if key == PLAY_TICKS || key.starts_with("max:") {
                 continue;
             }
             let delta = value - prev.values.get(key).copied().unwrap_or(0);
@@ -286,20 +293,23 @@ fn diff(
             }
         }
         for (key, value) in now.values.iter().filter(|(k, _)| k.starts_with("max:")) {
-            let slot = out.entry(key.clone()).or_insert(0);
-            *slot = (*slot).max(*value);
+            let previous = prev.values.get(key).copied().unwrap_or(0);
+            let gained = value.saturating_sub(previous);
+            if gained > 0 {
+                let slot = out.entry(key.clone()).or_insert(0);
+                *slot = (*slot).max(gained);
+            }
         }
     }
     out
 }
 
-pub(crate) fn begin_session(app: &AppHandle, game_dir: &Path, uuid: &str) {
-    finish_session(app);
-    let Some(path) = baseline_path() else { return };
+pub(crate) fn begin_session(game_dir: &Path, uuid: &str) -> Option<Baseline> {
+    let path = baseline_path()?;
+    let _ = fs::remove_file(&path);
     let uuid = uuid.trim();
     if uuid.is_empty() {
-        let _ = fs::remove_file(&path);
-        return;
+        return None;
     }
     let saves_dir = game_dir.join("saves");
     let baseline = Baseline {
@@ -314,6 +324,26 @@ pub(crate) fn begin_session(app: &AppHandle, game_dir: &Path, uuid: &str) {
             }
         }
         Err(e) => eprintln!("[WorldStats] Не удалось сериализовать снимок статистики: {e}"),
+    }
+    Some(baseline)
+}
+
+impl Baseline {
+    pub(crate) fn observe_new_worlds(&mut self) {
+        for (name, snapshot) in snapshot_saves(&self.saves_dir, &self.uuid) {
+            self.worlds.entry(name).or_insert(snapshot);
+        }
+    }
+
+    pub(crate) fn progress(&self, elapsed: u64) -> BTreeMap<String, i64> {
+        let mut after = snapshot_saves(&self.saves_dir, &self.uuid);
+        let max_ticks = elapsed.saturating_add(5).saturating_mul(20);
+        after.retain(|name, world| {
+            let previous = self.worlds.get(name);
+            let ticks = world.values.get(PLAY_TICKS).zip(previous.and_then(|w| w.values.get(PLAY_TICKS)));
+            ticks.is_some_and(|(end, start)| end > start && (end - start) as u64 <= max_ticks)
+        });
+        diff(&self.worlds, &after)
     }
 }
 
@@ -406,9 +436,9 @@ mod tests {
             ("creative".to_string(), cheats),
         ]);
         let delta = diff(&before, &after);
-        assert_eq!(delta.get("killed:ender_dragon"), Some(&2));
-        assert_eq!(delta.get(HARDCORE_DRAGON_KILLS), Some(&1));
-        assert_eq!(delta.get(TIME_SINCE_DEATH), Some(&12_000));
+        assert_eq!(delta.get("killed:ender_dragon"), Some(&1));
+        assert_eq!(delta.get(HARDCORE_DRAGON_KILLS), None);
+        assert_eq!(delta.get(TIME_SINCE_DEATH), Some(&3_000));
         assert_eq!(delta.get("custom:deaths"), None);
     }
 

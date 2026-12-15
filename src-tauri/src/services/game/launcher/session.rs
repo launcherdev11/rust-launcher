@@ -5,17 +5,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{command, AppHandle, Emitter};
+use uuid::Uuid;
 
 use crate::app::paths::launcher_data_dir;
 use crate::infra::fs_atomic::write_atomic;
 use crate::infra::process_probe;
-use crate::models::events::{
-    GameProcessExitedPayload, PlaytimeUpdatedPayload, EVENT_GAME_PROCESS_EXITED,
-    EVENT_PLAYTIME_UPDATED,
-};
-use crate::services::game::profiles::{
-    finish_playtime_session, flush_active_playtime, start_playtime_session,
-};
+use crate::models::events::{GameProcessExitedPayload, EVENT_GAME_PROCESS_EXITED};
+use crate::services::game::playtime;
 use crate::services::game::runtime::{clear_game_lan_port, observe_game_log_line};
 use crate::services::game::state::{GAME_PROCESS_MAX_HEAP_BYTES, GAME_PROCESS_PID};
 
@@ -31,6 +27,8 @@ struct StoredSession {
     pid: u32,
     process_start_time: u64,
     profile_id: Option<String>,
+    #[serde(default)]
+    playtime_account_id: Option<Uuid>,
     started_at_ms: u64,
     #[serde(default)]
     max_heap_bytes: u64,
@@ -56,7 +54,12 @@ fn is_java_name(name: &str) -> bool {
     name.contains("java")
 }
 
-pub(crate) fn remember_game_session(pid: u32, profile_id: Option<String>, game_dir: &Path) {
+pub(crate) fn remember_game_session(
+    pid: u32,
+    profile_id: Option<String>,
+    playtime_account_id: Option<Uuid>,
+    game_dir: &Path,
+) {
     let Some(path) = session_path() else { return };
     let Some((_, process_start_time)) = probe_process(pid) else {
         return;
@@ -69,6 +72,7 @@ pub(crate) fn remember_game_session(pid: u32, profile_id: Option<String>, game_d
         pid,
         process_start_time,
         profile_id,
+        playtime_account_id,
         started_at_ms,
         max_heap_bytes: GAME_PROCESS_MAX_HEAP_BYTES.load(Ordering::SeqCst),
         game_dir: Some(game_dir.to_path_buf()),
@@ -134,7 +138,7 @@ fn spawn_game_log_watcher(app: AppHandle, pid: u32, game_dir: PathBuf) {
     });
 }
 
-fn spawn_session_watcher(app: AppHandle, pid: u32) {
+fn spawn_session_watcher(app: AppHandle, pid: u32, playtime_id: Uuid) {
     if WATCHER_ACTIVE.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -142,21 +146,13 @@ fn spawn_session_watcher(app: AppHandle, pid: u32) {
         let mut last_flush_at = Instant::now();
         while process_probe::is_alive(pid) {
             if last_flush_at.elapsed() >= PLAYTIME_FLUSH_INTERVAL {
-                if let Some((profile_id, delta_seconds, total_seconds)) = flush_active_playtime() {
-                    let _ = app.emit(
-                        EVENT_PLAYTIME_UPDATED,
-                        PlaytimeUpdatedPayload {
-                            profile_id,
-                            delta_seconds,
-                            total_seconds,
-                        },
-                    );
-                }
+                playtime::checkpoint(&app, playtime_id);
                 last_flush_at = Instant::now();
             }
             std::thread::sleep(Duration::from_secs(1));
         }
 
+        playtime::finish(&app, Some(playtime_id));
         forget_game_session();
         let _ = GAME_PROCESS_PID.compare_exchange(pid as u64, 0, Ordering::SeqCst, Ordering::SeqCst);
         clear_game_lan_port(&app);
@@ -165,16 +161,6 @@ fn spawn_session_watcher(app: AppHandle, pid: u32) {
             EVENT_GAME_PROCESS_EXITED,
             GameProcessExitedPayload { exit_code: None },
         );
-        if let Some((profile_id, delta_seconds, total_seconds)) = finish_playtime_session() {
-            let _ = app.emit(
-                EVENT_PLAYTIME_UPDATED,
-                PlaytimeUpdatedPayload {
-                    profile_id,
-                    delta_seconds,
-                    total_seconds,
-                },
-            );
-        }
         crate::services::game::world_stats::finish_session(&app);
         WATCHER_ACTIVE.store(false, Ordering::SeqCst);
     });
@@ -190,13 +176,11 @@ pub fn get_running_game_session(app: AppHandle) -> Option<RunningGameSession> {
         GAME_PROCESS_MAX_HEAP_BYTES.store(session.max_heap_bytes, Ordering::SeqCst);
         GAME_PROCESS_PID.store(pid, Ordering::SeqCst);
         crate::infra::window_idle::sync(&app);
-        if let Some(profile_id) = session.profile_id.as_deref() {
-            start_playtime_session(profile_id);
-        }
+        let playtime_id = playtime::start(session.profile_id.clone(), session.playtime_account_id);
         if let Some(game_dir) = session.game_dir.clone() {
             spawn_game_log_watcher(app.clone(), session.pid, game_dir);
         }
-        spawn_session_watcher(app, session.pid);
+        spawn_session_watcher(app, session.pid, playtime_id);
     } else if current != pid {
         return None;
     }

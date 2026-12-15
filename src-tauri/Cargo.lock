@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "mc16launcher"
-version = "3.3.9"
+version = "3.3.10"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -2925,6 +2925,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "url",
  "urlencoding",
+ "uuid 1.21.0",
  "windows 0.61.3",
  "zip 2.4.2",
 ]

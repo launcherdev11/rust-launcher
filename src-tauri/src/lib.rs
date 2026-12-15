@@ -241,6 +241,8 @@ pub fn run() {
                                     stop_game,
             get_game_process_stats,
             get_running_game_session,
+            services::game::playtime::list_pending_account_playtime,
+            services::game::playtime::acknowledge_account_playtime,
             list_game_runs,
             read_game_run_log,
             delete_game_run,
@@ -450,7 +452,7 @@ pub fn run() {
                     }
                 }
                 tauri::RunEvent::Exit => {
-                    let _ = services::game::profiles::finish_playtime_session();
+                    services::game::playtime::finish(app_handle, None);
                     discord_presence_shutdown();
                 }
                 _ => {}

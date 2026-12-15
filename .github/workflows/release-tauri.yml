@@ -2,6 +2,9 @@ name: Release Tauri
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: write
@@ -68,6 +71,10 @@ jobs:
         shell: bash
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "::error::Release tag must match the version in tauri.conf.json"
+            exit 1
+          fi
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" == *beta* || "$VERSION" == *rc* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"

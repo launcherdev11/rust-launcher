@@ -3,6 +3,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
+use uuid::Uuid;
 
 use crate::app::paths::{game_root_dir, launcher_data_dir, libraries_dir, versions_dir};
 use crate::infra::http::http_client;
@@ -10,8 +11,8 @@ use crate::infra::network::is_online;
 use crate::infra::process::hide_console;
 use crate::models::events::{
     GameConsoleLinePayload, GameProcessExitedPayload, LastPlayedUpdatedPayload, LaunchStagePayload,
-    PlaytimeUpdatedPayload, EVENT_ACTIVE_ACCOUNT_CHANGED, EVENT_GAME_CONSOLE_LINE,
-    EVENT_GAME_PROCESS_EXITED, EVENT_LAST_PLAYED_UPDATED, EVENT_LAUNCH_STAGE, EVENT_PLAYTIME_UPDATED,
+    EVENT_ACTIVE_ACCOUNT_CHANGED, EVENT_GAME_CONSOLE_LINE, EVENT_GAME_PROCESS_EXITED,
+    EVENT_LAST_PLAYED_UPDATED, EVENT_LAUNCH_STAGE,
 };
 use crate::services::game::console::for_each_output_line;
 use crate::services::game::console_filter::is_game_console_line_important;
@@ -30,10 +31,10 @@ use crate::services::game::core::{
 use crate::services::game::console::log_to_console;
 use crate::services::game::continue_target::{quick_play_log_path, record_server_join, QUICK_PLAY_DIR};
 use crate::services::game::nickname::launch_nickname;
+use crate::services::game::playtime;
 use crate::services::game::profiles::{
-    finish_playtime_session, flush_active_playtime, load_selected_instance_settings,
-    read_selected_profile_id, record_profile_last_played, selected_instance_dir,
-    start_playtime_session,
+    load_selected_instance_settings, read_selected_profile_id, record_profile_last_played,
+    selected_instance_dir,
 };
 use crate::services::game::runtime::{
     build_java_command, ensure_forge_ignore_list_includes_vanilla_client_jar,
@@ -217,6 +218,7 @@ pub async fn launch_game(
     version_url: Option<String>,
     server_address: Option<String>,
     world_name: Option<String>,
+    playtime_account_id: Option<Uuid>,
 ) -> Result<(), String> {
     let root = game_root_dir()?;
     let libs_root = libraries_dir()?;
@@ -1414,7 +1416,7 @@ pub async fn launch_game(
             .map_err(|e| format!("{}{e}", launch_hooks::HOOK_FAILED_PREFIX))??;
     }
 
-    crate::services::game::world_stats::begin_session(&app, &game_dir, &auth_uuid);
+    let mut rank_baseline = crate::services::game::world_stats::begin_session(&game_dir, &auth_uuid);
 
     let mut child = cmd.spawn().map_err(|e| {
         if let Some(program) = wrapper_program.as_deref() {
@@ -1430,11 +1432,19 @@ pub async fn launch_game(
             format!("Не удалось запустить игру (установите Java): {e}")
         }
     })?;
+    let ranked_start = Instant::now();
     let spawned_pid = child.id();
+    let playtime_id = playtime::start(playtime_profile_id.clone(), playtime_account_id);
+    let _ = app.emit(
+        "ranked-game",
+        serde_json::json!({
+            "pid": spawned_pid, "phase": "start", "elapsed": 0, "accountId": playtime_account_id
+        }),
+    );
     GAME_PROCESS_PID.store(spawned_pid as u64, Ordering::SeqCst);
     crate::infra::window_idle::sync(&app);
     eprintln!("[Launch] PID: {spawned_pid}");
-    remember_game_session(spawned_pid, playtime_profile_id.clone(), &game_dir);
+    remember_game_session(spawned_pid, playtime_profile_id.clone(), playtime_account_id, &game_dir);
     let run_recorder = RunRecorder::start(
         playtime_profile_id.clone(),
         &version_id,
@@ -1495,10 +1505,6 @@ pub async fn launch_game(
         });
     }
 
-    if let Some(ref profile_id) = playtime_profile_id {
-        start_playtime_session(profile_id);
-    }
-
     let app_clone_for_playtime = app.clone();
     let world_backup_profile = playtime_profile_id
         .clone()
@@ -1518,16 +1524,11 @@ pub async fn launch_game(
                 Ok(Some(status)) => break status.code(),
                 Ok(None) => {
                     if last_flush_at.elapsed() >= PLAYTIME_FLUSH_INTERVAL {
-                        if let Some((profile_id, delta_seconds, total_seconds)) =
-                            flush_active_playtime()
-                        {
-                            let payload = PlaytimeUpdatedPayload {
-                                profile_id,
-                                delta_seconds,
-                                total_seconds,
-                            };
-                            let _ = app_clone_for_playtime.emit(EVENT_PLAYTIME_UPDATED, payload);
-                        }
+                        if let Some(baseline) = &mut rank_baseline { baseline.observe_new_worlds(); }
+                        let _ = app_clone_for_playtime.emit("ranked-game", serde_json::json!({
+                            "pid":spawned_pid, "phase":"tick", "elapsed":ranked_start.elapsed().as_secs()
+                        }));
+                        playtime::checkpoint(&app_clone_for_playtime, playtime_id);
                         last_flush_at = Instant::now();
                     }
                     std::thread::sleep(Duration::from_secs(1));
@@ -1536,6 +1537,12 @@ pub async fn launch_game(
             }
         };
 
+        playtime::finish(&app_clone_for_playtime, Some(playtime_id));
+        let elapsed = ranked_start.elapsed().as_secs();
+        let progress = rank_baseline.map(|baseline| baseline.progress(elapsed)).unwrap_or_default();
+        let _ = app_clone_for_playtime.emit("ranked-game", serde_json::json!({
+            "pid":spawned_pid, "phase":"finish", "elapsed":elapsed, "game":progress
+        }));
         forget_game_session();
         GAME_PROCESS_PID.store(0, Ordering::SeqCst);
         clear_game_lan_port(&app_clone_for_playtime);
@@ -1553,14 +1560,6 @@ pub async fn launch_game(
             GameProcessExitedPayload { exit_code },
         );
 
-        if let Some((profile_id, delta_seconds, total_seconds)) = finish_playtime_session() {
-            let payload = PlaytimeUpdatedPayload {
-                profile_id,
-                delta_seconds,
-                total_seconds,
-            };
-            let _ = app_clone_for_playtime.emit(EVENT_PLAYTIME_UPDATED, payload);
-        }
         crate::services::game::world_stats::finish_session(&app_clone_for_playtime);
 
         if REOPEN_LAUNCHER_ON_GAME_EXIT.swap(false, Ordering::SeqCst) {

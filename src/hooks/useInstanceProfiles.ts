@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { listenRankedGame } from "../api/rankedSession";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { queueGameStats, reportGameStats, reportStats, type GameStats } from "../api/stats";
+import { startAccountPlaytimeSync } from "../api/accountPlaytime";
+import { queueGameStats, reportGameStats, type GameStats } from "../api/stats";
 import { getStoredAccessToken } from "../api/client";
 import { API_AUTH_CHANGED_EVENT } from "../api/auth";
 import { readDataCache, writeDataCache } from "../lib/launcherDataCache";
@@ -21,6 +23,11 @@ export function useInstanceProfiles({
   setActiveItemWithSound,
 }: UseInstanceProfilesOptions) {
   const [activeInstanceProfile, setActiveInstanceProfile] = useState<InstanceProfileSummary | null>(null);
+  useEffect(() => {
+    const subscription = listenRankedGame();
+    return () => { void subscription.then(unlisten => unlisten()); };
+  }, []);
+  useEffect(startAccountPlaytimeSync, []);
   const [knownProfiles, setKnownProfiles] = useState<InstanceProfileCard[]>([]);
   const [profilesHydrated, setProfilesHydrated] = useState(false);
   const [pinnedProfileIds, setPinnedProfileIds] = useState<string[]>(() => {
@@ -166,10 +173,6 @@ export function useInstanceProfiles({
         writeDataCache("profiles", next);
         return next;
       });
-
-      if (!Number.isFinite(delta) || delta <= 0) return;
-      if (!getStoredAccessToken()) return;
-      void reportStats({ playtime_seconds_delta: Math.floor(delta) }).catch(() => {});
     }).then((fn) => {
       unlisten = fn;
     });

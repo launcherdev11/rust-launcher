@@ -2439,6 +2439,7 @@
     "deleteAccount": "Delete account",
     "deleteAccountConfirm": "Delete permanently",
     "deleteAccountHint": "Your 16Launcher account and related server data will be permanently deleted. Your current password is required.",
+    "useSkin": "Use skin",
     "linked": "Linked",
     "linking": "Linking…",
     "link": "Link",

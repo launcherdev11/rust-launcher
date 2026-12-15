@@ -23,7 +23,6 @@ import {
   type PlatformUser,
 } from "../api/auth";
 import { ApiError, getStoredAccessToken } from "../api/client";
-import { fetchUserProfile } from "../api/users";
 import { InputClearButton } from "../components/ui";
 import { ElyByIcon, MicrosoftIcon } from "../features/account/icons";
 import { NicknameWithSponsor } from "../components/SponsorBadge";
@@ -46,7 +45,6 @@ type IdentityProofProfile = {
   ely_uuid?: string | null;
   ely_username?: string | null;
   ely_access_token?: string | null;
-  ely_client_token?: string | null;
   mc_uuid?: string | null;
   mc_username?: string | null;
   mc_access_token?: string | null;
@@ -85,6 +83,11 @@ function isTokenExpiringSoon(token: string, aheadMs = REFRESH_AHEAD_MS): boolean
 
 function normalizeProviderUuid(raw: string): string {
   return raw.trim().toLowerCase().replace(/-/g, "");
+}
+
+function canSelectSkin(activeUuid: string | null | undefined, linkedUuid: string | null | undefined, preferred: boolean) {
+  if (!activeUuid) return false;
+  return !preferred || normalizeProviderUuid(activeUuid) !== normalizeProviderUuid(linkedUuid || "");
 }
 
 function PrivacyPolicyLink({ language }: { language: Language }) {
@@ -152,11 +155,6 @@ export function PlatformAccountPanel({
   const [discordEnabled, setDiscordEnabled] = useState(false);
   const [discordBusy, setDiscordBusy] = useState(false);
   const [linking, setLinking] = useState<null | "ely" | "minecraft">(null);
-  const [linkedProviders, setLinkedProviders] = useState({ ely: false, minecraft: false });
-  const [linkedIdentity, setLinkedIdentity] = useState<{ ely: string | null; minecraft: boolean }>({
-    ely: null,
-    minecraft: false,
-  });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [showDeletePassword, setShowDeletePassword] = useState(false);
@@ -187,7 +185,9 @@ export function PlatformAccountPanel({
     launcherProfile.offline_nickname?.trim() ||
     "";
 
+  const syncSequence = useRef(0);
   const syncFromStorage = () => {
+    const request = ++syncSequence.current;
     const token = getStoredAccessToken() ?? "";
     setAccessToken(token);
     if (!token) {
@@ -196,19 +196,12 @@ export function PlatformAccountPanel({
     }
     void fetchMe()
       .then((me) => {
+        if (request !== syncSequence.current) return;
         setPlatformUser(me);
         setNicknameDraft(me.nickname);
         window.localStorage.setItem(API_NICKNAME_KEY, me.nickname);
         const fresh = getStoredAccessToken() ?? token;
         if (fresh !== token) setAccessToken(fresh);
-        void fetchUserProfile(me.id)
-          .then((pub) =>
-            setLinkedIdentity({
-              ely: pub.ely_username?.trim() || null,
-              minecraft: Boolean(pub.mc_uuid?.trim()),
-            }),
-          )
-          .catch(() => {});
       })
       .catch(() => {
         if (!getStoredAccessToken()) {
@@ -224,6 +217,7 @@ export function PlatformAccountPanel({
     window.addEventListener(API_AUTH_CHANGED_EVENT, onChanged);
     window.addEventListener("storage", onChanged);
     return () => {
+      syncSequence.current++;
       window.removeEventListener(API_AUTH_CHANGED_EVENT, onChanged);
       window.removeEventListener("storage", onChanged);
     };
@@ -687,18 +681,25 @@ export function PlatformAccountPanel({
         return;
       }
 
+      const proofUuid = provider === "ely" ? fullProfile.ely_uuid : fullProfile.mc_uuid;
+      if (!proofUuid || normalizeProviderUuid(proofUuid) !== normalizeProviderUuid(uuid)) {
+        showNotification("warning", provider === "ely" ? tt("platform.toast.signInElyThenLink") : tt("platform.toast.signInMicrosoftThenLink"));
+        return;
+      }
+      if (getStoredAccessToken() !== accessToken) {
+        syncFromStorage();
+        return;
+      }
       await linkIdentity({
         provider,
         provider_uuid: normalizeProviderUuid(uuid),
         provider_username:
           provider === "ely"
-            ? fullProfile.ely_username ?? launcherProfile.ely_username
+            ? fullProfile.ely_username
             : fullProfile.mc_username ?? null,
         provider_access_token: providerAccessToken,
-        provider_client_token:
-          provider === "ely" ? fullProfile.ely_client_token?.trim() || null : null,
-      });
-      setLinkedProviders((prev) => ({ ...prev, [provider]: true }));
+      }, accessToken);
+      syncFromStorage();
       showNotification(
         "success",
         provider === "minecraft" ? tt("platform.toast.minecraftLinked") : tt("platform.toast.elyLinked"),
@@ -706,11 +707,13 @@ export function PlatformAccountPanel({
     } catch (e) {
       const rawMessage = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
       if (e instanceof ApiError && e.status === 401) {
-        await handleLogout();
+        syncFromStorage();
         showNotification("warning", tt("platform.toast.sessionExpired"));
         return;
       }
-      if (rawMessage.toLowerCase().includes("already linked")) {
+      if (rawMessage.includes("provider sign-in required")) {
+        showNotification("warning", provider === "ely" ? tt("platform.toast.signInElyThenLink") : tt("platform.toast.signInMicrosoftThenLink"));
+      } else if (rawMessage.toLowerCase().includes("already linked")) {
         showNotification(
           "error",
           tt("platform.errors.identityAlreadyLinked", {
@@ -1215,9 +1218,9 @@ export function PlatformAccountPanel({
 
   const nicknameUnchanged = nicknameDraft.trim() === (platformUser?.nickname ?? "").trim();
   const busy = loading || linking !== null || providerLoginBusy;
-  const isMinecraftLinked = linkedProviders.minecraft || linkedIdentity.minecraft;
-  const isElyLinked = linkedProviders.ely || Boolean(linkedIdentity.ely);
-  const elyLinkedName = linkedIdentity.ely || (linkedProviders.ely ? launcherProfile.ely_username : null);
+  const isMinecraftLinked = Boolean(platformUser?.mc_uuid);
+  const isElyLinked = Boolean(platformUser?.ely_uuid);
+  const elyLinkedName = platformUser?.ely_username;
 
   return (
     <div data-tour-id="tour-platform-register" className="mx-auto grid w-full max-w-4xl gap-4 lg:grid-cols-2">
@@ -1303,9 +1306,10 @@ export function PlatformAccountPanel({
           name="Microsoft"
           status={isMinecraftLinked ? tt("platform.linked") : tt("platform.settings.notLinked")}
           linked={isMinecraftLinked}
+          canSelect={canSelectSkin(launcherProfile.mc_uuid, platformUser?.mc_uuid, platformUser?.skin_provider === "minecraft")}
           linking={linking === "minecraft"}
           disabled={busy}
-          linkLabel={tt("platform.link")}
+          linkLabel={tt(isMinecraftLinked ? "platform.useSkin" : "platform.link")}
           linkingLabel={tt("platform.linking")}
           title={!launcherProfile.mc_uuid ? tt("platform.linkMicrosoftTitle") : undefined}
           onLink={() => void handleLink("minecraft")}
@@ -1321,9 +1325,10 @@ export function PlatformAccountPanel({
               : tt("platform.settings.notLinked")
           }
           linked={isElyLinked}
+          canSelect={canSelectSkin(launcherProfile.ely_uuid, platformUser?.ely_uuid, platformUser?.skin_provider === "ely")}
           linking={linking === "ely"}
           disabled={busy}
-          linkLabel={tt("platform.link")}
+          linkLabel={tt(isElyLinked ? "platform.useSkin" : "platform.link")}
           linkingLabel={tt("platform.linking")}
           title={!launcherProfile.ely_uuid ? tt("platform.linkElyTitle") : undefined}
           onLink={() => void handleLink("ely")}
@@ -1552,6 +1557,7 @@ function ProviderRow({
   name,
   status,
   linked,
+  canSelect,
   linking,
   disabled,
   linkLabel,
@@ -1563,6 +1569,7 @@ function ProviderRow({
   name: string;
   status: string;
   linked: boolean;
+  canSelect: boolean;
   linking: boolean;
   disabled: boolean;
   linkLabel: string;
@@ -1577,7 +1584,7 @@ function ProviderRow({
         <p className="text-sm font-semibold text-white/90">{name}</p>
         <p className={`truncate text-[0.75rem] ${linked ? "text-emerald-300/85" : "text-white/45"}`}>{status}</p>
       </div>
-      {linked ? null : (
+      {linked && !canSelect ? null : (
         <button
           type="button"
           disabled={disabled}

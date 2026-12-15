@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getPlaytimeAccountId } from "../api/accountPlaytime";
 import { reportStats } from "../api/stats";
 import { confirmLaunchPreflight } from "../features/launch-preflight/preflight";
 import { launchErrorMessage } from "../lib/launchErrors";
@@ -195,6 +196,7 @@ export function useGameLaunch({
       try {
         const serverAddress = join?.serverAddress?.trim() || null;
         await invoke("launch_game", {
+          playtimeAccountId: getPlaytimeAccountId(),
           versionId: launchVersionId,
           versionUrl: null,
           serverAddress,
@@ -419,6 +421,7 @@ export function useGameLaunch({
         setIsLaunching(true);
         try {
           await invoke("launch_game", {
+            playtimeAccountId: getPlaytimeAccountId(),
             versionId,
             versionUrl: versionUrl ?? null,
           });
@@ -509,6 +512,7 @@ export function useGameLaunch({
           activeAccountKind,
         });
         await invoke("launch_game", {
+          playtimeAccountId: getPlaytimeAccountId(),
           versionId,
           versionUrl,
           serverAddress,

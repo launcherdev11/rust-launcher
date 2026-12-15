@@ -476,53 +476,6 @@ pub fn add_play_time_seconds_to_profile(profile_id: &str, delta_secs: u64) -> Re
     Ok(cfg.play_time_seconds)
 }
 
-struct ActivePlaytimeSession {
-    profile_id: String,
-    started: std::time::Instant,
-    flushed_secs: u64,
-}
-
-static ACTIVE_PLAYTIME: std::sync::Mutex<Option<ActivePlaytimeSession>> =
-    std::sync::Mutex::new(None);
-
-pub fn start_playtime_session(profile_id: &str) {
-    if let Ok(mut guard) = ACTIVE_PLAYTIME.lock() {
-        *guard = Some(ActivePlaytimeSession {
-            profile_id: profile_id.to_string(),
-            started: std::time::Instant::now(),
-            flushed_secs: 0,
-        });
-    }
-}
-
-pub fn flush_active_playtime() -> Option<(String, u64, u64)> {
-    let mut guard = ACTIVE_PLAYTIME.lock().ok()?;
-    let session = guard.as_mut()?;
-    let elapsed = session.started.elapsed().as_secs();
-    if elapsed <= session.flushed_secs {
-        return None;
-    }
-    let delta = elapsed - session.flushed_secs;
-    match add_play_time_seconds_to_profile(&session.profile_id, delta) {
-        Ok(total) => {
-            session.flushed_secs = elapsed;
-            Some((session.profile_id.clone(), delta, total))
-        }
-        Err(e) => {
-            eprintln!("[Playtime] flush failed: {e}");
-            None
-        }
-    }
-}
-
-pub fn finish_playtime_session() -> Option<(String, u64, u64)> {
-    let result = flush_active_playtime();
-    if let Ok(mut guard) = ACTIVE_PLAYTIME.lock() {
-        *guard = None;
-    }
-    result
-}
-
 fn get_profile_play_time_seconds_inner(profile_id: &str) -> Result<u64, String> {
     let cfg_path = instance_config_path(profile_id)?;
     if !cfg_path.exists() && !backup_path_for(&cfg_path).exists() {
