@@ -2,8 +2,10 @@
 Type=Application
 Name=16Launcher
 Comment=Optimized Minecraft launcher
-Exec=16launcher
+Exec=16launcher %U
 Icon=16launcher
 Terminal=false
 Categories=Game;Utility;
 StartupWMClass=16Launcher
+StartupNotify=true
+MimeType=application/x-modrinth-modpack+zip;
