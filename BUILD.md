@@ -139,7 +139,7 @@ makepkg -si
 
 ## Configuration through environment variables
 
-The Rust side loads a `.env` file at startup. It looks in the current directory and its parents, next to the executable, and in `src-tauri/`. Values from `.env` override variables that are already set. The file is ignored by git.
+In debug builds, the Rust side loads a `.env` file from the current directory (or its parents), next to the executable, or `src-tauri/`, overriding already-set variables. In release builds, only `<launcher_data_dir>/.env` is loaded without overriding existing environment variables. `.env` is ignored by git.
 
 | Variable | Purpose |
 | --- | --- |

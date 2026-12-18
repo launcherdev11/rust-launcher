@@ -19,7 +19,7 @@ use crate::services::curseforge::{
     curseforge_get_mod_class_ids, curseforge_resolve_download_url, CfFile,
 };
 use crate::services::game::cache as cache_service;
-use crate::services::game::core::sha1_hex_of_file;
+use crate::services::game::core::{safe_join, sha1_hex_of_file};
 use crate::services::game::download::{fetch_verified, resolve_file_path};
 use crate::services::game::profiles::{create_profile_impl, delete_profile, set_profile_icon_path};
 use crate::services::game::state::CANCEL_DOWNLOAD;
@@ -196,10 +196,10 @@ fn extract_overrides(zip_path: &Path, overrides_dir_name: &str, dest_root: &Path
         if rel.is_empty() {
             continue;
         }
-        let dest = dest_root.join(rel);
-        if !dest.starts_with(dest_root) {
+        let Some(dest) = safe_join(dest_root, rel) else {
+            eprintln!("[CurseForge] Пропущен небезопасный путь в архиве: {name}");
             continue;
-        }
+        };
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Не удалось создать папку override: {e}"))?;
@@ -848,5 +848,40 @@ mod tests {
         assert_eq!(loader, "forge");
         assert_eq!(ver.as_deref(), Some("47.2.0"));
         assert_eq!(id.as_deref(), Some("forge-47.2.0"));
+    }
+
+    #[test]
+    fn extract_overrides_blocks_path_traversal() {
+        use std::io::Write;
+
+        CANCEL_DOWNLOAD.store(false, Ordering::SeqCst);
+        let base = std::env::temp_dir().join(format!("cf_zipslip_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dest = base.join("instance");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let zip_path = base.join("pack.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, body) in [
+                ("overrides/a/../../escaped.txt", b"evil".as_slice()),
+                ("overrides/../outside.txt", b"evil".as_slice()),
+                ("overrides/config/ok.toml", b"ok = true".as_slice()),
+            ] {
+                writer.start_file(name, opts).unwrap();
+                writer.write_all(body).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+
+        let extracted = extract_overrides(&zip_path, "overrides", &dest).unwrap();
+        assert_eq!(extracted, 1);
+        assert!(dest.join("config").join("ok.toml").is_file());
+        assert!(!base.join("escaped.txt").exists());
+        assert!(!base.join("outside.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
