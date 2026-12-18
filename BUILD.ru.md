@@ -29,7 +29,7 @@ sudo apt-get install -y \
   pkg-config libwayland-dev libxkbcommon-dev wayland-protocols
 ```
 
-Для Arch Linux: `webkit2gtk-4.1 gtk3 libayatana-appindicator glib2 base-devel nodejs npm rust`.
+Для Arch Linux: `webkit2gtk-4.1 gtk3 libayatana-appindicator glib2 librsvg pkgconf base-devel git nodejs npm rust` (а также провайдер Secret Service вроде `gnome-keyring` или `kwallet` для шифрованного хранения токенов).
 
 ### macOS
 
