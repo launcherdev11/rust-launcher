@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 #[cfg(not(windows))]
 use crate::app::paths::launcher_secrets_path;
 use crate::app::paths::{launcher_accounts_path, profile_path};
-use crate::infra::fs_atomic::{backup_path_for, read_to_string_with_backup, write_atomic};
+use crate::infra::fs_atomic::{backup_path_for, read_to_string_with_backup, write_atomic_private};
 #[cfg(not(windows))]
 use crate::infra::secrets;
 use crate::models::launcher_account::{
@@ -156,7 +156,7 @@ fn save_accounts_store(store: &LauncherAccountsStore) -> Result<bool, String> {
         serde_json::to_string_pretty(store)
     }
     .map_err(|e| format!("Ошибка сериализации accounts.json: {e}"))?;
-    write_atomic(&path, s).map_err(|e| format!("Не удалось сохранить accounts.json: {e}"))?;
+    write_atomic_private(&path, s).map_err(|e| format!("Не удалось сохранить accounts.json: {e}"))?;
     Ok(in_vault)
 }
 
@@ -331,7 +331,7 @@ fn persist_profile_json(profile: &Profile, strip_secrets: bool) -> Result<(), St
         serde_json::to_string_pretty(profile)
     }
     .map_err(|e| format!("Ошибка сериализации: {e}"))?;
-    write_atomic(&path, s).map_err(|e| format!("Не удалось сохранить профиль: {e}"))?;
+    write_atomic_private(&path, s).map_err(|e| format!("Не удалось сохранить профиль: {e}"))?;
     Ok(())
 }
 
