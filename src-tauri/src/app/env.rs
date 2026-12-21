@@ -1,8 +1,7 @@
-use std::path::Path;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
-fn load_dotenv_walking_up(start: &Path) {
+#[cfg(debug_assertions)]
+fn load_dotenv_walking_up(start: &std::path::Path) {
     let mut dir = start.to_path_buf();
     for _ in 0..16 {
         let cand = dir.join(".env");
@@ -21,7 +20,10 @@ pub fn load_dotenv_files() {
     LOADED.get_or_init(load_dotenv_files_once);
 }
 
+#[cfg(debug_assertions)]
 fn load_dotenv_files_once() {
+    use std::path::PathBuf;
+
     if let Ok(cwd) = std::env::current_dir() {
         load_dotenv_walking_up(&cwd);
     }
@@ -41,6 +43,16 @@ fn load_dotenv_files_once() {
     for p in fixed {
         if p.is_file() {
             let _ = dotenvy::from_path_override(&p);
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn load_dotenv_files_once() {
+    if let Ok(data_dir) = crate::app::paths::launcher_data_dir() {
+        let env_file = data_dir.join(".env");
+        if env_file.is_file() {
+            let _ = dotenvy::from_path(&env_file);
         }
     }
 }

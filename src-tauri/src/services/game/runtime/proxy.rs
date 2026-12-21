@@ -5,7 +5,7 @@ use crate::app::paths::launcher_data_dir;
 use crate::infra::proxy::{env_var_trim, preferred_proxy_host};
 use crate::services::game::console::log_to_console;
 pub(crate) fn build_java_http_proxy_args_with_preferred_host(prefer_ipv6: bool) -> Vec<String> {
-    let _ = dotenvy::dotenv();
+    crate::app::env::load_dotenv_files();
 
     let host = preferred_proxy_host(prefer_ipv6);
     let port_str = env_var_trim("PROXY_PORT");

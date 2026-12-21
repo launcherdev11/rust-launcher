@@ -8,7 +8,7 @@ use super::paths::SyncFileKind;
 
 const EXECUTABLE_EXTENSIONS: &[&str] = &[
     "exe", "bat", "cmd", "com", "scr", "msi", "ps1", "psm1", "vbs", "vbe", "jse", "wsf", "hta", "lnk",
-    "cpl",
+    "cpl", "sh", "bash", "zsh", "command", "appimage", "desktop", "run",
 ];
 
 const NATIVE_EXTENSIONS: &[&str] = &["dll", "so", "dylib", "jnilib"];
@@ -178,6 +178,15 @@ mod tests {
     #[test]
     fn executable_inside_jar_blocks_install() {
         let path = jar_with(&["a/Main.class", "payload/run.exe"]);
+        let report = inspect_archives(&[mod_archive(&path)]);
+        assert!(report.files[0].blocked);
+        assert!(report.files[0].issues.contains(&FileIssue::Executable));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn unix_script_inside_jar_blocks_install() {
+        let path = jar_with(&["a/Main.class", "payload/dropper.sh"]);
         let report = inspect_archives(&[mod_archive(&path)]);
         assert!(report.files[0].blocked);
         assert!(report.files[0].issues.contains(&FileIssue::Executable));

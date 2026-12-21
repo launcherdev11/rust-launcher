@@ -32,50 +32,103 @@ function sanitizeImgTag(attrs: string): string {
   return `<img alt="${escapeHtml(alt)}" src="${escapeHtml(src)}"${widthAttr} class="mods-desc-img" loading="lazy" />`;
 }
 
-function sanitizeAnchor(openAttrs: string, inner: string): string {
-  const href = safeHttpUrl(attr(openAttrs, "href"));
-  if (!href) return sanitizeFragment(inner);
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer noopener" class="mods-desc-link">${sanitizeFragment(inner)}</a>`;
+const DROP_CONTENT_TAGS = new Set([
+  "script",
+  "style",
+  "iframe",
+  "object",
+  "embed",
+  "noscript",
+  "template",
+  "svg",
+  "math",
+  "form",
+  "input",
+  "button",
+  "textarea",
+  "select",
+  "link",
+  "meta",
+  "base",
+]);
+
+const ALLOWED_FORMATTING_TAGS = new Set([
+  "p",
+  "div",
+  "span",
+  "center",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "li",
+  "blockquote",
+  "strong",
+  "em",
+  "b",
+  "i",
+  "u",
+  "code",
+  "pre",
+]);
+
+function sanitizeNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return escapeHtml(node.textContent ?? "");
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return "";
+  }
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (DROP_CONTENT_TAGS.has(tag)) {
+    return "";
+  }
+
+  const inner = Array.from(el.childNodes).map(sanitizeNode).join("");
+
+  if (tag === "a") {
+    const href = safeHttpUrl(el.getAttribute("href"));
+    if (!href) return inner;
+    return `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer noopener" class="mods-desc-link">${inner}</a>`;
+  }
+  if (tag === "img") {
+    const src = safeHttpUrl(el.getAttribute("src"));
+    if (!src) return "";
+    const alt = el.getAttribute("alt") ?? "";
+    const width = el.getAttribute("width");
+    const widthAttr =
+      width && /^\d{1,4}$/.test(width) ? ` width="${width}"` : "";
+    return `<img alt="${escapeHtml(alt)}" src="${escapeHtml(src)}"${widthAttr} class="mods-desc-img" loading="lazy" />`;
+  }
+  if (tag === "br") {
+    return "<br/>";
+  }
+  if (tag === "hr") {
+    return '<hr class="mods-desc-hr" />';
+  }
+  if (ALLOWED_FORMATTING_TAGS.has(tag)) {
+    const align = (el.getAttribute("align") ?? "").toLowerCase();
+    const style = el.getAttribute("style") ?? "";
+    const centered =
+      align === "center" || /text-align\s*:\s*center/i.test(style);
+    const cls = centered ? ' class="mods-desc-center"' : "";
+    return `<${tag}${cls}>${inner}</${tag}>`;
+  }
+
+  return inner;
 }
 
 function sanitizeFragment(html: string): string {
-  let out = html;
-  out = out.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "");
-  out = out.replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, "");
-  out = out.replace(
-    /<\/?(iframe|object|embed|link|meta|base|form|input|button|textarea|select)[^>]*>/gi,
-    "",
-  );
-  out = out.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-
-  out = out.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_m, attrs: string, inner: string) =>
-    sanitizeAnchor(attrs, inner),
-  );
-  out = out.replace(/<img\b([^>]*)\/?>/gi, (_m, attrs: string) => sanitizeImgTag(attrs));
-  out = out.replace(/<br\s*\/?>/gi, "<br/>");
-  out = out.replace(/<hr\b[^>]*\/?>/gi, '<hr class="mods-desc-hr" />');
-
-  out = out.replace(
-    /<(p|div|span|center|h[1-6]|ul|ol|li|blockquote|strong|em|b|i|u|code|pre)\b([^>]*)>/gi,
-    (_m, tag: string, attrs: string) => {
-      const align = (attr(attrs, "align") || "").toLowerCase();
-      const style = attr(attrs, "style") || "";
-      const centered =
-        align === "center" || /text-align\s*:\s*center/i.test(style);
-      const cls = centered ? ' class="mods-desc-center"' : "";
-      return `<${tag.toLowerCase()}${cls}>`;
-    },
-  );
-  out = out.replace(
-    /<\/(p|div|span|center|h[1-6]|ul|ol|li|blockquote|strong|em|b|i|u|code|pre)>/gi,
-    (_m, tag: string) => `</${tag.toLowerCase()}>`,
-  );
-
-  out = out.replace(
-    /<\/?(?!a|img|br|hr|p|div|span|center|h[1-6]|ul|ol|li|blockquote|strong|em|b|i|u|code|pre)[a-z][^>]*>/gi,
-    "",
-  );
-  return out;
+  if (typeof DOMParser === "undefined") {
+    return escapeHtml(html);
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return Array.from(doc.body.childNodes).map(sanitizeNode).join("");
 }
 
 function sanitizeHtml(html: string): string {

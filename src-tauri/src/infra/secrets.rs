@@ -9,7 +9,7 @@ use base64::Engine;
 use rand::rngs::OsRng;
 use rand::RngCore;
 
-use crate::infra::fs_atomic::write_atomic;
+use crate::infra::fs_atomic::write_atomic_private;
 
 const VAULT_MAGIC: &[u8; 4] = b"16V1";
 const NONCE_LEN: usize = 12;
@@ -125,7 +125,7 @@ pub fn read_vault(path: &Path) -> Result<Option<Vec<u8>>, String> {
 
 pub fn write_vault(path: &Path, plain: &[u8]) -> Result<(), String> {
     let key = master_key()?;
-    write_atomic(path, seal(&key, plain)?)
+    write_atomic_private(path, seal(&key, plain)?)
 }
 
 #[cfg(test)]

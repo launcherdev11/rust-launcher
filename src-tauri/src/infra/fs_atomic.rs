@@ -8,6 +8,47 @@ static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
+    write_atomic_inner(path, data.as_ref(), false)
+}
+
+pub fn write_atomic_private(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
+    write_atomic_inner(path, data.as_ref(), true)
+}
+
+fn create_file(path: &Path, private: bool) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        return Ok(file);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    fs::File::create(path)
+}
+
+fn copy_backup(src: &Path, dst: &Path, private: bool) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if private {
+        let mut reader = fs::File::open(src)?;
+        let mut writer = create_file(dst, true)?;
+        std::io::copy(&mut reader, &mut writer)?;
+        writer.sync_all()?;
+        return Ok(());
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    fs::copy(src, dst)?;
+    Ok(())
+}
+
+fn write_atomic_inner(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Некорректный путь для записи: {}", path.display()))?;
@@ -28,8 +69,8 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let write_tmp = || -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(data.as_ref())?;
+        let mut file = create_file(&tmp_path, private)?;
+        file.write_all(data)?;
         file.sync_all()
     };
     if let Err(e) = write_tmp() {
@@ -41,7 +82,7 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
     }
 
     if path.is_file() && has_content(path) {
-        let _ = fs::copy(path, backup_path_for(path));
+        let _ = copy_backup(path, &backup_path_for(path), private);
     }
 
     if let Err(e) = fs::rename(&tmp_path, path) {
@@ -103,6 +144,24 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_sets_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("fs_atomic_priv_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("secrets.vault");
+        write_atomic_private(&path, b"first").unwrap();
+        write_atomic_private(&path, b"second").unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let bak_mode = fs::metadata(backup_path_for(&path)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(bak_mode, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
 }
