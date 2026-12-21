@@ -16,6 +16,7 @@ import type { LauncherAccountSummary, Profile, SidebarItemId, Tt } from "../app/
 type UseLauncherAccountsOptions = {
   activeItem: SidebarItemId;
   language: Language;
+  soundVolume: number;
   showNotification: (kind: NotificationKind, message: string) => void;
   tt: Tt;
 };
@@ -23,6 +24,7 @@ type UseLauncherAccountsOptions = {
 export function useLauncherAccounts({
   activeItem,
   language,
+  soundVolume,
   showNotification,
   tt,
 }: UseLauncherAccountsOptions) {
@@ -135,14 +137,14 @@ export function useLauncherAccounts({
     const norm = normalizeNicknameForSecretCheck(trimmedNickname);
     const prev = lastPersistedNickNormRef.current;
     lastPersistedNickNormRef.current = norm;
-    if (norm !== "neco arc" || prev === "neco arc") return;
+    if (norm !== "neco arc" || prev === "neco arc" || soundVolume === 0) return;
     try {
       const audio = new Audio(NECO_ARC_SECRET_SOUND_SRC);
-      audio.volume = Math.min(1, Math.max(0, NECO_ARC_SECRET_SOUND_VOLUME));
+      audio.volume = NECO_ARC_SECRET_SOUND_VOLUME * (soundVolume / 100);
       void audio.play().catch(() => {});
     } catch {
     }
-  }, []);
+  }, [soundVolume]);
 
   const loadProfile = useCallback(async () => {
     try {

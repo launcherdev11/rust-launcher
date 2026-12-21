@@ -39,8 +39,11 @@ pub struct Settings {
 
     pub open_launcher_on_profiles_tab: bool,
 
-    #[serde(default = "default_ui_sounds_enabled")]
-    pub ui_sounds_enabled: bool,
+    #[serde(
+        alias = "ui_sounds_enabled",
+        deserialize_with = "deserialize_ui_sound_volume"
+    )]
+    pub ui_sound_volume: u8,
 
     #[serde(default = "default_discord_rpc_enabled")]
     pub discord_rpc_enabled: bool,
@@ -124,8 +127,21 @@ pub fn default_notifications_auto_clear() -> String {
     "off".to_string()
 }
 
-pub fn default_ui_sounds_enabled() -> bool {
-    true
+fn deserialize_ui_sound_volume<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Volume {
+        Percent(i64),
+        Enabled(bool),
+    }
+    Ok(match Volume::deserialize(deserializer)? {
+        Volume::Percent(value) => value.clamp(0, 100) as u8,
+        Volume::Enabled(true) => 100,
+        Volume::Enabled(false) => 0,
+    })
 }
 
 pub fn default_discord_rpc_enabled() -> bool {
@@ -161,7 +177,7 @@ impl Default for Settings {
             check_updates_on_start: true,
             auto_install_updates: false,
             open_launcher_on_profiles_tab: false,
-            ui_sounds_enabled: true,
+            ui_sound_volume: 100,
             discord_rpc_enabled: true,
             minimize_to_tray_on_close: false,
             autostart_enabled: false,
@@ -184,3 +200,30 @@ impl Default for Settings {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+    use serde_json::json;
+
+    #[test]
+    fn ui_sound_volume_migrates_and_round_trips() {
+        for (input, expected) in [
+            (json!({}), 100),
+            (json!({"ui_sounds_enabled": true}), 100),
+            (json!({"ui_sounds_enabled": false}), 0),
+            (json!({"ui_sound_volume": 37}), 37),
+            (json!({"ui_sound_volume": 0}), 0),
+        ] {
+            let settings: Settings = serde_json::from_value(input).unwrap();
+            let saved = serde_json::to_value(settings).unwrap();
+            assert_eq!(saved["ui_sound_volume"], expected);
+            assert!(saved.get("ui_sounds_enabled").is_none());
+            assert_eq!(
+                serde_json::from_value::<Settings>(saved)
+                    .unwrap()
+                    .ui_sound_volume,
+                expected
+            );
+        }
+    }
+}

@@ -379,7 +379,7 @@
         "yes": "Modpacks",
         "no": "Main"
       },
-      "uiSounds": { "label": "Interface sounds:" },
+      "uiSounds": { "label": "Interface sound volume:" },
       "notificationsAutoClear": {
         "label": "Auto-clear notifications:",
         "hint": "Applies only to the launcher's system notifications under the bell. Platform notifications are left alone.",

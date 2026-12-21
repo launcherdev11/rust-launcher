@@ -5,6 +5,7 @@ import {
   SettingsSection,
   SettingsSegmented,
   SettingsSelect,
+  SettingsSlider,
   SettingsSwitchRow,
 } from "../../../settings-ui/SettingsComponents";
 import { AccentPreview } from "../../../components/AccentPreview";
@@ -214,10 +215,13 @@ export function LauncherSection({ ctx }: Props) {
                   </SettingsRow>
                 )}
                 {showSetting("launcher.uiSounds") && (
-                  <SettingsSwitchRow
+                  <SettingsSlider
+                    min={0}
+                    max={100}
+                    suffix="%"
                     label={tt("settings.launcher.uiSounds.label")}
-                    value={settings?.ui_sounds_enabled ?? true}
-                    onChange={(v) => updateSettings({ ui_sounds_enabled: v })}
+                    value={settings?.ui_sound_volume ?? 100}
+                    onChange={(v) => updateSettings({ ui_sound_volume: v })}
                   />
                 )}
                 {showSetting("launcher.notificationsAutoClear") && (

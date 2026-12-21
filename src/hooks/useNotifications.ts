@@ -172,13 +172,11 @@ export function useNotifications(settings: Settings | null) {
 
       const { merged } = pushNotification({ kind, message, action: options?.action });
 
-      const uiSoundsEnabled = settings?.ui_sounds_enabled ?? true;
       const shouldSound =
         !merged &&
-        uiSoundsEnabled &&
         (kind === "info" || kind === "error" || options?.sound === true);
 
-      if (shouldSound) playNotificationSound();
+      if (shouldSound) playNotificationSound(settings?.ui_sound_volume);
     },
     [settings, pushNotification],
   );

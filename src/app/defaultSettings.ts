@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   check_updates_on_start: true,
   auto_install_updates: false,
   open_launcher_on_profiles_tab: false,
-  ui_sounds_enabled: true,
+  ui_sound_volume: 100,
   discord_rpc_enabled: true,
   minimize_to_tray_on_close: false,
   autostart_enabled: false,

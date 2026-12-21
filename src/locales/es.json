@@ -390,7 +390,7 @@
         "no": "Principal"
       },
       "uiSounds": {
-        "label": "Sonidos de la interfaz:"
+        "label": "Volumen de los sonidos de la interfaz:"
       },
       "notificationsAutoClear": {
         "label": "Borrar notificaciones automáticamente:",

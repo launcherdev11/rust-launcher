@@ -47,8 +47,8 @@ export function SettingsHeader({ ctx }: Props) {
                   settingsTabRefs.current[tab.id] = el;
                 }}
                 onClick={() => {
-                  if ((settings?.ui_sounds_enabled ?? true) && settingsTab !== tab.id) {
-                    playTabSwitchSound();
+                  if (settingsTab !== tab.id) {
+                    playTabSwitchSound(settings?.ui_sound_volume);
                   }
                   setSettingsTab(tab.id);
                 }}

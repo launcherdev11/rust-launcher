@@ -390,7 +390,7 @@
         "no": "Hauptsächlich"
       },
       "uiSounds": {
-        "label": "Interface-Sounds:"
+        "label": "Lautstärke der Oberflächentöne:"
       },
       "notificationsAutoClear": {
         "label": "Benachrichtigungen automatisch löschen:",

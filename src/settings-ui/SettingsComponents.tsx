@@ -138,6 +138,7 @@ export const SettingsSlider: React.FC<SettingsSliderProps> = ({
       </div>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         value={normalized}

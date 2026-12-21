@@ -204,7 +204,7 @@ function App() {
     confirmRemoveLauncherAccount,
     removeLauncherAccount,
     handleAddLauncherAccount,
-  } = useLauncherAccounts({ activeItem, language, showNotification, tt });
+  } = useLauncherAccounts({ activeItem, language, soundVolume: settings?.ui_sound_volume ?? 100, showNotification, tt });
 
   const splitViewEnabled = settings?.split_view_enabled ?? false;
   const animationsDisabled = settings?.animations_disabled ?? false;
@@ -247,13 +247,12 @@ function App() {
 
   const setActiveItemWithSound = useCallback(
     (next: SidebarItemId) => {
-      const uiSoundsEnabled = settings?.ui_sounds_enabled ?? true;
-      if (uiSoundsEnabled && next !== activeItem) playTabSwitchSound();
+      if (next !== activeItem) playTabSwitchSound(settings?.ui_sound_volume);
       startTransition(() => {
         setActiveItem(next);
       });
     },
-    [activeItem, settings?.ui_sounds_enabled],
+    [activeItem, settings?.ui_sound_volume],
   );
 
   const {

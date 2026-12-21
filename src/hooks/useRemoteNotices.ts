@@ -158,10 +158,8 @@ export function useRemoteNotices(
           });
         }
 
-        if (settings.ui_sounds_enabled) {
-          const hasNoisyKind = system.some((s) => s.kind === "info" || s.kind === "error");
-          if (hasNoisyKind) playNotificationSound();
-        }
+        const hasNoisyKind = system.some((s) => s.kind === "info" || s.kind === "error");
+        if (hasNoisyKind) playNotificationSound(settings.ui_sound_volume);
 
         for (const s of system) {
           pushNotification(s);

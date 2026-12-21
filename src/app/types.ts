@@ -48,7 +48,7 @@ export type Settings = {
   check_updates_on_start: boolean;
   auto_install_updates: boolean;
   open_launcher_on_profiles_tab: boolean;
-  ui_sounds_enabled: boolean;
+  ui_sound_volume: number;
   discord_rpc_enabled: boolean;
   minimize_to_tray_on_close: boolean;
   autostart_enabled: boolean;

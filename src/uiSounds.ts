@@ -23,6 +23,7 @@ function getPlayer(src: string): HTMLAudioElement | null {
 }
 
 function safePlay(src: string, volume: number, minIntervalMs = 0) {
+  if (volume <= 0) return;
   try {
     const now = performance.now();
     const last = lastPlayedAt.get(src) ?? -Infinity;
@@ -46,10 +47,10 @@ export function primeUiSounds() {
   getPlayer(TAB_SWITCH_SRC)?.load();
 }
 
-export function playNotificationSound() {
-  safePlay(NOTIFICATION_SRC, 0.22);
+export function playNotificationSound(percent = 100) {
+  safePlay(NOTIFICATION_SRC, 0.22 * (percent / 100));
 }
 
-export function playTabSwitchSound() {
-  safePlay(TAB_SWITCH_SRC, 0.16, TAB_SWITCH_MIN_INTERVAL_MS);
+export function playTabSwitchSound(percent = 100) {
+  safePlay(TAB_SWITCH_SRC, 0.16 * (percent / 100), TAB_SWITCH_MIN_INTERVAL_MS);
 }

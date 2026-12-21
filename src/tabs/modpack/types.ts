@@ -26,7 +26,7 @@ export type Settings = {
   notify_system_message: boolean;
   check_updates_on_start: boolean;
   auto_install_updates: boolean;
-  ui_sounds_enabled: boolean;
+  ui_sound_volume: number;
   open_launcher_on_profiles_tab: boolean;
 };
 
