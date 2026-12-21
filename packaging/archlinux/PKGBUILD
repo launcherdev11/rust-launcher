@@ -1,15 +1,18 @@
 pkgname=16launcher-git
-pkgver=2.0.24_beta7
+pkgver=3.3.10
 pkgrel=1
 pkgdesc="Optimized Minecraft launcher (Tauri) built against system WebKitGTK"
 arch=('x86_64')
 url="https://github.com/launcherdev11/rust-launcher"
 license=('GPL-3.0-only')
+provides=('16launcher')
+conflicts=('16launcher')
 depends=(
   'webkit2gtk-4.1'
   'gtk3'
   'libayatana-appindicator'
   'glib2'
+  'shared-mime-info'
   'hicolor-icon-theme'
 )
 makedepends=(
@@ -17,29 +20,54 @@ makedepends=(
   'rust'
   'nodejs'
   'npm'
+  'git'
+  'pkgconf'
+  'librsvg'
 )
+optdepends=(
+  'org.freedesktop.secrets: encrypted storage for account tokens (e.g. gnome-keyring, kwallet)'
+  'java-runtime: use a system JVM instead of bundled Mojang runtimes'
+)
+options=('!lto')
 source=(
   "${pkgname}::git+${url}.git"
   '16launcher.desktop'
+  '16launcher-mrpack.xml'
 )
 sha256sums=(
   'SKIP'
-  'd16da06050eb6b15ba4fd2d1752bc0665e8c90fb81bb2611cec1bbe13bcf741c'
+  'a8d0ab334b2cb534a431390f257dd67ce1d9566e64285a74bd06cbc8956049ec'
+  '9190e65c6218ea90ce853f170599ef0776d974197edeba1707fb35797f410e16'
 )
+
+pkgver() {
+  cd "${srcdir}/${pkgname}"
+  local desc
+  if desc="$(git describe --long --tags --abbrev=7 2>/dev/null)"; then
+    printf '%s\n' "${desc}" | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf 'r%s.%s\n' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
 
 build() {
   cd "${srcdir}/${pkgname}"
 
+  export VITE_API_BASE_URL="https://api.16-launcher.ru"
   npm ci
   npm run build
 
-  cargo build --release --manifest-path src-tauri/Cargo.toml
+  cargo build --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
 }
 
 package() {
   cd "${srcdir}/${pkgname}"
 
   install -Dm755 "src-tauri/target/release/mc16launcher" "${pkgdir}/usr/bin/16launcher"
+  install -Dm644 "src-tauri/icons/32x32.png" "${pkgdir}/usr/share/icons/hicolor/32x32/apps/16launcher.png"
   install -Dm644 "src-tauri/icons/128x128.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/16launcher.png"
+  install -Dm644 "src-tauri/icons/128x128@2x.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/16launcher.png"
   install -Dm644 "${srcdir}/16launcher.desktop" "${pkgdir}/usr/share/applications/16launcher.desktop"
+  install -Dm644 "${srcdir}/16launcher-mrpack.xml" "${pkgdir}/usr/share/mime/packages/16launcher-mrpack.xml"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

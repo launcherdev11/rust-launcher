@@ -92,12 +92,23 @@ pub(crate) fn mrpack_game_version_and_loader(deps: &HashMap<String, String>) -> 
 
 pub(crate) fn resolve_file_path(path_or_uri: &str) -> PathBuf {
     let s = path_or_uri.trim();
-    if s.starts_with("file:///") {
-        let path_part = s.strip_prefix("file:///").unwrap_or(s);
-        PathBuf::from(path_part.replace('/', std::path::MAIN_SEPARATOR_STR))
-    } else if s.starts_with("file://") {
+    if s.starts_with("file://") {
+        if let Ok(parsed) = url::Url::parse(s) {
+            if let Ok(path) = parsed.to_file_path() {
+                return path;
+            }
+        }
+        #[cfg(windows)]
+        let path_part = s
+            .strip_prefix("file:///")
+            .or_else(|| s.strip_prefix("file://"))
+            .unwrap_or(s);
+        #[cfg(not(windows))]
         let path_part = s.strip_prefix("file://").unwrap_or(s);
-        PathBuf::from(path_part.replace('/', std::path::MAIN_SEPARATOR_STR))
+        let decoded = urlencoding::decode(path_part)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| path_part.to_string());
+        PathBuf::from(decoded.replace('/', std::path::MAIN_SEPARATOR_STR))
     } else {
         PathBuf::from(s)
     }
@@ -608,5 +619,27 @@ pub async fn download_modrinth_file(
         None,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_file_path_keeps_plain_paths() {
+        assert_eq!(
+            resolve_file_path("  /tmp/my pack.mrpack  "),
+            PathBuf::from("/tmp/my pack.mrpack")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_file_path_decodes_unix_file_uris() {
+        assert_eq!(
+            resolve_file_path("file:///home/user/Downloads/my%20pack.mrpack"),
+            PathBuf::from("/home/user/Downloads/my pack.mrpack")
+        );
+    }
 }
 
