@@ -5,14 +5,14 @@
 
 :root,
 [style*="--accent-color"] {
-  --accent-from: color-mix(in srgb, var(--accent-color) 72%, #7c4dff);
-  --accent-to: color-mix(in srgb, var(--accent-color) 38%, #c77dff);
+  --accent-from: color-mix(in oklch, var(--accent-color) 92%, white);
+  --accent-to: color-mix(in oklch, var(--accent-color) 72%, white);
   --accent-gradient: linear-gradient(
     135deg,
     color-mix(in srgb, var(--accent-from) 74%, #000) 0%,
     color-mix(in srgb, var(--accent-to) 68%, #000) 100%
   );
-  --accent-hi: color-mix(in srgb, var(--accent-color) 28%, #e7dcff);
+  --accent-hi: color-mix(in oklch, var(--accent-color) 38%, white);
   --accent-soft: color-mix(in srgb, var(--accent-from) 16%, transparent);
   --accent-line: color-mix(in srgb, var(--accent-to) 45%, transparent);
   --glass-tint: transparent;

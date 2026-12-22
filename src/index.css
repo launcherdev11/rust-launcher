@@ -48,22 +48,7 @@
   --launcher-bg-image: none;
 }
 
-:root:not([data-accent-neutral]) {
-  --ink-0: #0b0910;
-  --ink-1: #14111b;
-  --ink-2: #1b1724;
-  --ink-3: #241e2f;
-  --ink-4: #2e2739;
-  --seam: rgba(214, 200, 240, 0.09);
-  --seam-strong: rgba(214, 200, 240, 0.16);
-  --fg: #eee9f6;
-  --fg-muted: #a49cb4;
-  --fg-faint: #716a82;
-  --glass-bg: rgba(20, 17, 27, 0.9);
-  --glass-bg-strong: rgba(17, 14, 23, 0.97);
-  --glass-bg-popover: #17131f;
-}
-
+:root:not([data-accent-neutral]),
 :root[data-adaptive-accent] {
   --ink-0: color-mix(in srgb, var(--accent-color) 9%, #060608);
   --ink-1: color-mix(in srgb, var(--accent-color) 13%, #08080b);
