@@ -21,7 +21,7 @@ export function WinterSnow({ accumulating }: { accumulating: boolean }) {
     const flakes = Array.from({ length: 64 }, () => ({
       x: 0,
       y: 0,
-      radius: 0.8 + Math.random() * 1.5,
+      radius: 1 + Math.random() * 1.8,
       speed: 28 + Math.random() * 48,
       phase: Math.random() * Math.PI * 2,
     }));
