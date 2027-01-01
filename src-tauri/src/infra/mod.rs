@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod disk_space;
 pub mod api_base;
 pub mod http;
+pub mod launcher_log;
 pub mod network;
 pub mod fs_atomic;
 pub mod fs_copy;

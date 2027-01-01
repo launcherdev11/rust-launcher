@@ -265,7 +265,6 @@
 
 
 .menu-banner {
-  /* 4:1 matches news banner assets (e.g. 1600×400); capped so it can't eat the home grid. */
   container-type: inline-size;
   position: relative;
   display: flex;

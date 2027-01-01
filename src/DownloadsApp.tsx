@@ -3,7 +3,7 @@ import { AnimatePresence } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DownloadJobCard } from "./components/ActiveDownloadsPanel";
 import { TooltipHost } from "./components/ui/TooltipHost";
-import { t, useT, type Language } from "./i18n";
+import { useT, type Language } from "./i18n";
 import { applyAccentColor } from "./lib/customTheme";
 import {
   listenDownloadsSync,
@@ -49,6 +49,7 @@ export function DownloadsApp() {
   }, []);
 
   const language = sync?.language;
+  const tt = useT(language ?? "ru");
   const accentColor = sync?.accentColor;
 
   useEffect(() => {
@@ -58,9 +59,9 @@ export function DownloadsApp() {
   useEffect(() => {
     if (!language) return;
     void getCurrentWindow()
-      .setTitle(t(language, "app.downloads.windowTitle"))
+      .setTitle(tt("app.downloads.windowTitle"))
       .catch(() => {});
-  }, [language]);
+  }, [language, tt]);
 
   if (!sync) return <div className="h-screen w-screen bg-ink-950" />;
 

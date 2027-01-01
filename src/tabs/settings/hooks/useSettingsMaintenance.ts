@@ -100,6 +100,14 @@ export function useSettingsMaintenance(deps: SettingsMaintenanceDeps) {
     }
   };
 
+  const handleOpenLauncherLog = async () => {
+    try {
+      await invoke("open_launcher_log");
+    } catch {
+      showNotification("error", tt("settings.launcher.log.openFailed"));
+    }
+  };
+
   const handleResetSettings = async () => {
     const ok = await confirmDialog({
       message: tt("settings.launcher.resetSettings.confirm"),
@@ -210,6 +218,7 @@ export function useSettingsMaintenance(deps: SettingsMaintenanceDeps) {
     isResettingSettings,
     formatCacheSize,
     handleClearCache,
+    handleOpenLauncherLog,
     handleResetSettings,
     isImportingSettings,
     isExportingSettings,

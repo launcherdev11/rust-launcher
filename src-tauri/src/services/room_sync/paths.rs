@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+use crate::app::paths::is_safe_component;
+
 pub(super) const MAX_MOD_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const MAX_PACK_BYTES: u64 = 512 * 1024 * 1024;
 pub(super) const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
@@ -42,11 +44,6 @@ const DATA_EXTENSIONS: &[&str] = &[
     "ttf", "otf",
     "fsh", "vsh", "gsh", "csh", "glsl", "tcs", "tes", "inc",
 ];
-const RESERVED_WINDOWS_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncFileKind {
@@ -75,20 +72,6 @@ impl SyncFileKind {
     pub(super) fn is_archive(self) -> bool {
         matches!(self, SyncFileKind::Mod | SyncFileKind::Pack)
     }
-}
-
-pub(super) fn is_safe_component(part: &str) -> bool {
-    if part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
-        return false;
-    }
-    if part
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' | '/'))
-    {
-        return false;
-    }
-    let stem = part.split('.').next().unwrap_or(part).to_ascii_lowercase();
-    !RESERVED_WINDOWS_NAMES.contains(&stem.as_str())
 }
 
 fn extension(name: &str) -> Option<String> {

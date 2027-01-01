@@ -254,6 +254,10 @@ pub(crate) fn safe_join(base: &Path, rel: &str) -> Option<std::path::PathBuf> {
     for comp in Path::new(&rel).components() {
         match comp {
             Component::Normal(part) => {
+                #[cfg(windows)]
+                if !crate::app::paths::is_safe_component(part.to_str()?) {
+                    return None;
+                }
                 out.push(part);
                 any = true;
             }
@@ -406,6 +410,10 @@ mod tests {
         assert!(safe_join(base, "a/../../evil").is_none());
         assert!(safe_join(base, "/etc/passwd").is_none());
         assert!(safe_join(base, "").is_none());
+        #[cfg(windows)]
+        for name in ["config/file:extra", "mods/NUL.jar", "mods/name."] {
+            assert!(safe_join(base, name).is_none());
+        }
         assert_eq!(
             safe_join(base, r"mods\a.jar").unwrap(),
             Path::new("base").join("mods").join("a.jar")

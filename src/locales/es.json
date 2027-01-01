@@ -632,6 +632,12 @@
         "pickImage": "Elegir imagen",
         "resetVar": "Restablecer valor por defecto"
       },
+      "log": {
+        "label": "Registro de errores del lanzador",
+        "hint": "El archivo launcher.log se guarda junto al ejecutable e indica qué operación falló, cuándo y por qué, si se conoce la causa.",
+        "open": "Abrir registro",
+        "openFailed": "No se pudo abrir launcher.log. Comprueba los permisos de escritura en la carpeta del lanzador y la aplicación predeterminada para archivos .log."
+      },
       "cache": {
         "label": "Caché del iniciador:",
         "description": "Avatares de Ely y descargas temporales.",
@@ -2811,6 +2817,8 @@
     },
     "downloads": {
       "openWindow": "Abrir en una ventana aparte",
+      "expandQueue": "Expandir la cola de descargas",
+      "collapseQueue": "Contraer la cola de descargas",
       "windowTitle": "Instalaciones",
       "emptyTitle": "No hay instalaciones activas",
       "emptyHint": "Aquí aparecerán las versiones, modpacks y mods que se están descargando ahora.",

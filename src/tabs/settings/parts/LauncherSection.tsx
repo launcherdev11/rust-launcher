@@ -89,6 +89,7 @@ export function LauncherSection({ ctx }: Props) {
     formatCacheSize,
     cacheSizeBytes,
     handleClearCache,
+    handleOpenLauncherLog,
     handleExportSettings,
     isExportingSettings,
     handleImportSettings,
@@ -798,11 +799,18 @@ export function LauncherSection({ ctx }: Props) {
               </SettingsSection>
             )}
 
-            {anyVisible("launcher.cache", "launcher.backup", "launcher.resetSettings") && (
+            {anyVisible("launcher.log", "launcher.cache", "launcher.backup", "launcher.resetSettings") && (
               <SettingsSection
                 title={tt("settings.section.data")}
                 icon={<AssetIcon name="storage" />}
               >
+                {showSetting("launcher.log") && (
+                  <SettingsRow label={tt("settings.launcher.log.label")} hint={tt("settings.launcher.log.hint")}>
+                    <button type="button" className="btn btn-sm btn-soft" onClick={() => void handleOpenLauncherLog()}>
+                      {tt("settings.launcher.log.open")}
+                    </button>
+                  </SettingsRow>
+                )}
                 {showSetting("launcher.cache") && (
                   <SettingsRow
                     label={tt("settings.launcher.cache.label")}

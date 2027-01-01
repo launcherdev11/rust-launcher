@@ -11,7 +11,8 @@ use crate::models::profile::InstanceSettings;
 use crate::services::java as java_service;
 
 use crate::app::paths::{instance_settings_path, launcher_data_dir, migrate_game_directory_change};
-use crate::infra::fs_atomic::{read_to_string_with_backup, write_atomic};
+use crate::infra::fs_atomic::{read_to_string_with_backup, write_atomic, write_atomic_io};
+use crate::infra::launcher_log::{self, FailureReason};
 use crate::services::game::profiles::read_selected_profile_id;
 
 fn settings_path() -> Result<PathBuf, String> {
@@ -141,7 +142,9 @@ pub fn load_settings_from_disk() -> Settings {
     let mut settings = settings_path()
         .ok()
         .and_then(|p| read_to_string_with_backup(&p))
-        .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+        .and_then(|text| serde_json::from_str::<Settings>(&text)
+            .inspect_err(|_| launcher_log::record("settings", "reading saved settings", FailureReason::InvalidData))
+            .ok())
         .unwrap_or_default();
     heal_game_directory(&mut settings);
     if load_game_directory_sidecar().is_none() {
@@ -161,7 +164,9 @@ pub fn save_settings_to_disk(settings: &Settings) -> Result<(), String> {
     let path = settings_path()?;
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Ошибка сериализации настроек: {e}"))?;
-    write_atomic(&path, text)?;
+    write_atomic_io(&path, text)
+        .inspect_err(|e| launcher_log::record("settings", "saving settings", FailureReason::from_write(e)))
+        .map_err(|e| e.to_string())?;
     crate::services::game::mirrors::set_download_source(&settings.download_source);
     let _ = save_game_directory_sidecar(settings.game_directory.as_deref());
     Ok(())

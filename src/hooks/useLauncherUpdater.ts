@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { recordUiFailure } from "../lib/launcherLog";
 import {
   createFallbackUpdatePopupBanner,
   fetchLauncherBanners,
@@ -95,6 +96,7 @@ export function useLauncherUpdater({ settings, showNotification, tt }: UseLaunch
         await relaunch();
       } catch (e) {
         console.error("Update install failed:", e);
+        recordUiFailure("update_install", e);
         setUpdateStatus("available");
         setUpdateDownloadPercent(null);
         showNotification("error", tt("settings.updates.checkFailed"));
@@ -229,6 +231,7 @@ export function useLauncherUpdater({ settings, showNotification, tt }: UseLaunch
         }
       } catch (e) {
         console.error("Update check failed:", e);
+        recordUiFailure("update_check", e);
         setUpdateStatus("error");
         if (!silent) {
           showNotification("info", tt("settings.updates.checkFailed"));

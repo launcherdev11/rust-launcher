@@ -513,7 +513,10 @@ function App() {
     previewUpdatePopup,
   } = useLauncherUpdater({ settings, showNotification, tt });
 
-  const { openedMrpackPath, setOpenedMrpackPath } = useOpenedMrpack(activateSidebarTab);
+  const importNextOpenedMrpack = useOpenedMrpack(
+    activateSidebarTab,
+    settings !== null && onboardingVisible === false && !productTourActive,
+  );
 
   useEffect(() => {
     if (activeItem === "settings") {
@@ -700,8 +703,7 @@ function App() {
                   makeDownloadJobId={makeDownloadJobId}
                   onProfileSelectionChange={handleModpackProfileSelectionChange}
                   initialSelectedProfileId={activeInstanceProfile?.id ?? null}
-                  openedMrpackPath={openedMrpackPath}
-                  onOpenedMrpackPathConsumed={() => setOpenedMrpackPath(null)}
+                  importNextOpenedMrpack={importNextOpenedMrpack}
                   onProfilesChange={(profiles) => {
                     setKnownProfiles(profiles.map(toInstanceProfileCard));
                     setProfilesHydrated(true);
@@ -872,6 +874,7 @@ function App() {
       toggleConsoleDetached,
       handleToggleSidebarPin,
       installPaused,
+      importNextOpenedMrpack,
       installUpdate,
       previewUpdatePopup,
       installedVersionIdsForDropdown,
@@ -1284,15 +1287,14 @@ function App() {
             {tabDrag && canUseSplitView ? (
               <TabSplitDropOverlay zone={tabDropZone} labels={splitDropZoneLabels} />
             ) : null}
+            {isDownloadsDetached || activeDownloadJobs.length === 0 ? null : (
+              <ActiveDownloadsPanel
+                jobs={activeDownloadJobs}
+                language={language}
+                onOpenWindow={() => void openDownloadsWindow()}
+              />
+            )}
           </main>
-
-          {isDownloadsDetached ? null : (
-            <ActiveDownloadsPanel
-              jobs={activeDownloadJobs}
-              language={language}
-              onOpenWindow={() => void openDownloadsWindow()}
-            />
-          )}
         </div>
 
         {productTourActive && (

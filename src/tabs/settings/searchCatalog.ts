@@ -41,6 +41,7 @@ export type SettingSearchId =
   | "launcher.sidebarOrder"
   | "launcher.resetSettings"
   | "launcher.cache"
+  | "launcher.log"
   | "launcher.backup";
 
 export type SettingSearchDef = {
@@ -330,6 +331,11 @@ export const SETTING_SEARCH_CATALOG: SettingSearchDef[] = [
     id: "launcher.resetSettings",
     tab: "launcher",
     keys: ["settings.section.data", "settings.launcher.resetSettings.button"],
+  },
+  {
+    id: "launcher.log",
+    tab: "launcher",
+    keys: ["settings.section.data", "settings.launcher.log.label", "settings.launcher.log.open", "settings.launcher.log.hint"],
   },
   {
     id: "launcher.cache",

@@ -632,6 +632,12 @@
         "pickImage": "Bild auswählen",
         "resetVar": "Auf Standard zurücksetzen"
       },
+      "log": {
+        "label": "Fehlerprotokoll des Launchers",
+        "hint": "Die Datei launcher.log neben der Programmdatei enthält den Zeitpunkt, den fehlgeschlagenen Vorgang und, falls bekannt, die Ursache.",
+        "open": "Protokoll öffnen",
+        "openFailed": "launcher.log konnte nicht geöffnet werden. Prüfe die Schreibrechte für den Launcher-Ordner und die Standardanwendung für .log-Dateien."
+      },
       "cache": {
         "label": "Launcher-Cache:",
         "description": "Ely-Avatare und temporäre Downloads.",
@@ -2811,6 +2817,8 @@
     },
     "downloads": {
       "openWindow": "In separatem Fenster öffnen",
+      "expandQueue": "Downloadwarteschlange ausklappen",
+      "collapseQueue": "Downloadwarteschlange einklappen",
       "windowTitle": "Installationen",
       "emptyTitle": "Keine aktiven Installationen",
       "emptyHint": "Versionen, Modpacks und Mods, die gerade heruntergeladen werden, erscheinen hier.",

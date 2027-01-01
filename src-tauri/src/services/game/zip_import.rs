@@ -6,13 +6,13 @@ use std::sync::atomic::Ordering;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::app::paths::instance_dir;
+use crate::app::paths::{instance_dir, resolve_file_path};
 use crate::models::events::{MrpackImportProgressPayload, EVENT_MRPACK_IMPORT_PROGRESS};
 use crate::models::profile::InstanceProfileSummary;
 use crate::services::curseforge::installer::install_curseforge_zip_as_new_profile;
 use crate::services::game::cache as cache_service;
 use crate::services::game::core::safe_join;
-use crate::services::game::download::{import_mrpack_as_new_profile, resolve_file_path};
+use crate::services::game::download::import_mrpack_as_new_profile;
 use crate::services::game::profiles::{create_profile_impl, delete_profile};
 use crate::services::game::state::CANCEL_DOWNLOAD;
 
@@ -320,7 +320,7 @@ async fn import_instance_archive(
 
 #[tauri::command]
 pub async fn import_zip_as_new_profile(app: AppHandle, zip_path: String) -> Result<ZipImportResult, String> {
-    let pack_path = resolve_file_path(&zip_path);
+    let pack_path = resolve_file_path(&zip_path)?;
     if !pack_path.exists() {
         return Err("Файл архива не найден".to_string());
     }

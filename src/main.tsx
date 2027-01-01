@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { recordUiFailure } from "./lib/launcherLog";
 import { isDownloadsWindowView } from "./lib/downloadsWindow";
 import { isGameConsoleWindowView } from "./lib/gameConsoleWindow";
 import { ensureLanguageLoaded, guessInitialLanguage } from "./i18n";
@@ -8,6 +9,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import "@fontsource-variable/onest";
 import "./index.css";
 import "./mainMenu.css";
+
+window.addEventListener("error", (event) => recordUiFailure("script", event.error));
+window.addEventListener("unhandledrejection", (event) => recordUiFailure("promise", event.reason));
 
 {
   const ua = navigator.userAgent.toLowerCase();

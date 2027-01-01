@@ -75,8 +75,7 @@ export function useModpackController(props: ModpackTabProps) {
   consoleHistorySessions = [],
   onClearConsole,
   prepareInstallConsole,
-  openedMrpackPath = null,
-  onOpenedMrpackPathConsumed,
+  importNextOpenedMrpack,
   fillPane = false,
   registerDownloadJob,
   updateDownloadJob,
@@ -598,8 +597,7 @@ export function useModpackController(props: ModpackTabProps) {
     setContentTab,
     setActiveView,
     refreshItems,
-    openedMrpackPath,
-    onOpenedMrpackPathConsumed,
+    importNextOpenedMrpack,
     activeView,
   });
 

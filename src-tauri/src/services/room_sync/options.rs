@@ -5,7 +5,7 @@ use crate::services::game::options_txt::{
     ShaderPackSelection,
 };
 
-use super::paths::is_safe_component;
+use crate::app::paths::is_safe_component;
 
 const MAX_RESOURCE_PACKS: usize = 200;
 const MAX_PACK_ID_LEN: usize = 256;

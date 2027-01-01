@@ -8,7 +8,7 @@ use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::app::paths::instance_dir;
+use crate::app::paths::{instance_dir, resolve_file_path};
 use crate::infra::http::{http_client, http_client_for_binary_download};
 use crate::models::events::{
     CurseforgeInstallProgressPayload, EVENT_CURSEFORGE_INSTALL_PROGRESS,
@@ -20,7 +20,7 @@ use crate::services::curseforge::{
 };
 use crate::services::game::cache as cache_service;
 use crate::services::game::core::{safe_join, sha1_hex_of_file};
-use crate::services::game::download::{fetch_verified, resolve_file_path};
+use crate::services::game::download::fetch_verified;
 use crate::services::game::profiles::{create_profile_impl, delete_profile, set_profile_icon_path};
 use crate::services::game::state::CANCEL_DOWNLOAD;
 use crate::services::modrinth::record_installed_item_sources;
@@ -622,7 +622,7 @@ pub async fn install_curseforge_zip_as_new_profile(
         },
     );
 
-    let pack_path = resolve_file_path(&zip_path);
+    let pack_path = resolve_file_path(&zip_path)?;
     if !pack_path.exists() {
         return Err("Файл .zip CurseForge не найден".to_string());
     }

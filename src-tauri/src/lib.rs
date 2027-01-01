@@ -1,4 +1,5 @@
 use tauri::Manager;
+use infra::launcher_log::FailureReason;
 
 mod app;
 mod commands;
@@ -84,7 +85,7 @@ use commands::{
     set_mc_active_cape, set_mc_active_skin, upload_mc_skin,
 };
 use infra::notify::os_notify;
-use mrpack_open::take_pending_mrpack_open;
+use mrpack_open::take_pending_mrpacks;
 use profile_launch::{
     extract_profile_launch_from_os_args, pending_profile_launch_new, stash_argv_profile_launch_if_any,
     emit_profile_launch_request,
@@ -104,12 +105,12 @@ pub fn linux_startup_init() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    infra::launcher_log::install_panic_hook();
     app::env::load_dotenv_files();
 
     #[cfg(target_os = "windows")]
     infra::platform::configure_windows_webview_memory();
 
-    let pending_mrpack = mrpack_open::pending_mrpack_new();
     let pending_profile_launch = pending_profile_launch_new();
 
     let mut builder = tauri::Builder::default()
@@ -120,7 +121,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_http::init())
-        .manage(pending_mrpack.clone())
+        .manage(mrpack_open::PendingMrpacks::default())
         .manage(pending_profile_launch.clone());
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -134,16 +135,13 @@ pub fn run() {
             .plugin(
                 tauri_plugin_single_instance::Builder::new()
                     .dbus_id("com.steyy.mc16launcher")
-                    .callback(|app, args, _cwd| {
-                        if let Some(p) = mrpack_open::extract_mrpack_from_os_args(&args) {
-                            mrpack_open::emit_mrpack_open_request(
-                                &app,
-                                p.to_string_lossy().to_string(),
-                            );
-                        }
+                    .callback(|app, args, cwd| {
                         if let Some(profile_id) = extract_profile_launch_from_os_args(&args) {
                             emit_profile_launch_request(&app, profile_id);
                         }
+                        let paths = mrpack_open::mrpacks_from_args(args)
+                            .map(|path| std::path::Path::new(&cwd).join(path));
+                        mrpack_open::queue_mrpacks(app, paths);
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.show();
                             let _ = w.set_focus();
@@ -156,16 +154,24 @@ pub fn run() {
 
     builder
         .setup({
-            let pending_mrpack = pending_mrpack.clone();
             let pending_launch = pending_profile_launch.clone();
             move |app| {
-                mrpack_open::stash_argv_mrpack_if_any(&pending_mrpack);
+                mrpack_open::queue_mrpacks(
+                    app.handle(),
+                    mrpack_open::mrpacks_from_args(std::env::args().skip(1)),
+                );
                 stash_argv_profile_launch_if_any(&pending_launch);
                 if let Err(e) = app::paths::ensure_game_data_layout() {
+                    infra::launcher_log::record("startup", "preparing game data", FailureReason::Unknown);
                     eprintln!("[16Launcher] game data migration: {e}");
                 }
                 infra::window_icon::apply_launcher_icon_to_main_window(app);
                 if let Err(e) = infra::tray::setup_tray(app) {
+                    let reason = match &e {
+                        tauri::Error::Io(err) => FailureReason::from_io(err),
+                        _ => FailureReason::Unknown,
+                    };
+                    infra::launcher_log::record("startup", "creating the tray menu", reason);
                     eprintln!("[16Launcher] tray setup failed: {e}");
                 }
                 let settings = services::game::settings::load_settings_from_disk();
@@ -175,6 +181,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            infra::launcher_log::open_launcher_log,
+            infra::launcher_log::record_ui_failure,
             discord_presence_update,
             discord_presence_clear,
             os_notify,
@@ -375,7 +383,7 @@ pub fn run() {
             set_mc_active_cape,
             set_mc_active_skin,
             upload_mc_skin,
-            take_pending_mrpack_open,
+            take_pending_mrpacks,
             take_pending_profile_launch,
             create_profile_desktop_shortcut,
             update_jump_list,
@@ -409,20 +417,9 @@ pub fn run() {
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
-                for url in urls {
-                    if let Ok(path) = url.to_file_path() {
-                        if mrpack_open::is_mrpack_path(&path) {
-                            if let Some(pending) = app_handle.try_state::<mrpack_open::PendingMrpackArc>()
-                            {
-                                mrpack_open::stash_mrpack_path(&pending, &path);
-                            }
-                            mrpack_open::emit_mrpack_open_request(
-                                &app_handle,
-                                path.to_string_lossy().to_string(),
-                            );
-                        }
-                    }
-                }
+                let paths = urls.iter().filter_map(|url| url.to_file_path().ok())
+                    .filter(|path| mrpack_open::is_mrpack_path(path));
+                mrpack_open::queue_mrpacks(app_handle, paths);
             }
 
             match event {

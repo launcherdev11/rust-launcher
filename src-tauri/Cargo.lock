@@ -2893,6 +2893,7 @@ version = "3.3.10"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "chrono",
  "dirs 5.0.1",
  "discord-rich-presence",
  "dotenvy",

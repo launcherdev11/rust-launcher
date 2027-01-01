@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -8,11 +8,15 @@ static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
+    write_atomic_io(path, data).map_err(|e| e.to_string())
+}
+
+pub(crate) fn write_atomic_io(path: &Path, data: impl AsRef<[u8]>) -> io::Result<()> {
     write_atomic_inner(path, data.as_ref(), false)
 }
 
 pub fn write_atomic_private(path: &Path, data: impl AsRef<[u8]>) -> Result<(), String> {
-    write_atomic_inner(path, data.as_ref(), true)
+    write_atomic_inner(path, data.as_ref(), true).map_err(|e| e.to_string())
 }
 
 fn create_file(path: &Path, private: bool) -> std::io::Result<fs::File> {
@@ -48,16 +52,26 @@ fn copy_backup(src: &Path, dst: &Path, private: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_atomic_inner(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Некорректный путь для записи: {}", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|e| format!("Не удалось создать папку {}: {e}", parent.display()))?;
+fn write_atomic_inner(path: &Path, data: &[u8], private: bool) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Некорректный путь для записи: {}", path.display()),
+        )
+    })?;
+    fs::create_dir_all(parent).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("Не удалось создать папку {}: {e}", parent.display()),
+        )
+    })?;
 
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| format!("Некорректное имя файла: {}", path.display()))?;
+    let file_name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Некорректное имя файла: {}", path.display()),
+        )
+    })?;
     let tmp_name = format!(
         ".{}.tmp-{}-{}",
         file_name.to_string_lossy(),
@@ -75,9 +89,12 @@ fn write_atomic_inner(path: &Path, data: &[u8], private: bool) -> Result<(), Str
     };
     if let Err(e) = write_tmp() {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!(
-            "Не удалось записать временный файл {}: {e}",
-            tmp_path.display()
+        return Err(io::Error::new(
+            e.kind(),
+            format!(
+                "Не удалось записать временный файл {}: {e}",
+                tmp_path.display()
+            ),
         ));
     }
 
@@ -87,7 +104,10 @@ fn write_atomic_inner(path: &Path, data: &[u8], private: bool) -> Result<(), Str
 
     if let Err(e) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!("Не удалось заменить {}: {e}", path.display()));
+        return Err(io::Error::new(
+            e.kind(),
+            format!("Не удалось заменить {}: {e}", path.display()),
+        ));
     }
 
     Ok(())
@@ -110,7 +130,9 @@ pub fn read_to_string_with_backup(path: &Path) -> Option<String> {
         }
     }
     let bak = backup_path_for(path);
-    fs::read_to_string(bak).ok().filter(|t| !t.trim().is_empty())
+    fs::read_to_string(bak)
+        .ok()
+        .filter(|t| !t.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -159,7 +181,11 @@ mod tests {
         write_atomic_private(&path, b"second").unwrap();
 
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        let bak_mode = fs::metadata(backup_path_for(&path)).unwrap().permissions().mode() & 0o777;
+        let bak_mode = fs::metadata(backup_path_for(&path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o600);
         assert_eq!(bak_mode, 0o600);
         let _ = fs::remove_dir_all(&dir);

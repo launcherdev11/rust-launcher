@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t, type Language } from "../../i18n";
 import { copyTextToClipboard } from "../../lib/clipboard";
+import { recordUiFailure } from "../../lib/launcherLog";
 import { ErrorState } from "./StateView";
 
 type Props = {
@@ -24,6 +25,7 @@ export class TabErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    recordUiFailure("render", error);
     console.error(`[${this.props.tabName}] render failed:`, error, info.componentStack);
     this.setState({ componentStack: info.componentStack ?? "" });
   }

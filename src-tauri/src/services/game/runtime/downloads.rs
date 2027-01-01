@@ -11,6 +11,7 @@ use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, RANGE};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 
+use crate::infra::launcher_log::{self, FailureReason};
 use crate::infra::http::{http_client, http_client_fail_fast};
 use crate::models::events::{DownloadProgressPayload, EVENT_DOWNLOAD_PROGRESS};
 use crate::services::game::core::{
@@ -159,9 +160,9 @@ impl Drop for TmpFileGuard {
 }
 
 enum AttemptError {
-    Fatal(String),
+    Fatal(FailureReason, String),
     FatalStatus(u16, String),
-    Retry(String),
+    Retry(FailureReason, String),
 }
 
 pub(crate) async fn download_forge_installer(
@@ -175,6 +176,7 @@ pub(crate) async fn download_forge_installer(
     let urls = crate::services::game::mirrors::candidates(url);
     let has_fallback = urls.len() > 1;
     let mut errors: Vec<String> = Vec::new();
+    let mut last_reason = FailureReason::Unknown;
     for (idx, candidate) in urls.iter().enumerate() {
         let is_last = idx + 1 == urls.len();
         let fail_fast = has_fallback && !is_last;
@@ -195,7 +197,8 @@ pub(crate) async fn download_forge_installer(
                 crate::services::game::mirrors::note_success(candidate);
                 return Ok(n);
             }
-            Err(e) => {
+            Err((reason, e)) => {
+                last_reason = reason;
                 errors.push(e);
                 if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
                     break;
@@ -210,6 +213,9 @@ pub(crate) async fn download_forge_installer(
             }
         }
     }
+    if last_reason != FailureReason::Cancelled && !CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
+        launcher_log::record("installation", "downloading Forge installer", last_reason);
+    }
     Err(errors.join("; "))
 }
 
@@ -221,18 +227,19 @@ async fn download_forge_installer_once(
     version_id: &str,
     total_done: Arc<AtomicU64>,
     attempts: usize,
-) -> Result<u64, String> {
+) -> Result<u64, (FailureReason, String)> {
     let attempts = attempts.max(1);
     let mut attempt = 0usize;
     let mut buf: Vec<u8> = Vec::new();
     loop {
         match download_forge_installer_attempt(client, url, path, app, version_id, &total_done, &mut buf).await {
             Ok(n) => return Ok(n),
-            Err(AttemptError::Fatal(e)) | Err(AttemptError::FatalStatus(_, e)) => return Err(e),
-            Err(AttemptError::Retry(e)) => {
+            Err(AttemptError::Fatal(reason, e)) => return Err((reason, e)),
+            Err(AttemptError::FatalStatus(status, e)) => return Err((FailureReason::from_status(status), e)),
+            Err(AttemptError::Retry(reason, e)) => {
                 attempt += 1;
                 if attempt >= attempts {
-                    return Err(e);
+                    return Err((reason, e));
                 }
                 log_to_console(
                     app,
@@ -256,11 +263,11 @@ async fn download_forge_installer_attempt(
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|e| AttemptError::Fatal(format!("Не удалось создать папку: {e}")))?;
+            .map_err(|e| AttemptError::Fatal(FailureReason::from_write(&e), format!("Не удалось создать папку: {e}")))?;
     }
 
     if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-        return Err(AttemptError::Fatal(CANCELLED_MSG.to_string()));
+        return Err(AttemptError::Fatal(FailureReason::Cancelled, CANCELLED_MSG.to_string()));
     }
 
     let mut req = client.get(url).header(ACCEPT_ENCODING, "identity");
@@ -270,22 +277,22 @@ async fn download_forge_installer_attempt(
     let resp = req
         .send()
         .await
-        .map_err(|e| AttemptError::Retry(format!("Ошибка запроса Forge installer: {e}")))?;
+        .map_err(|e| AttemptError::Retry(FailureReason::from_request(&e), format!("Ошибка запроса Forge installer: {e}")))?;
 
     let status = resp.status();
     if status.as_u16() == 416 {
         buf.clear();
-        return Err(AttemptError::Retry("Сервер отклонил докачку installer".to_string()));
+        return Err(AttemptError::Retry(FailureReason::RequestRejected, "Сервер отклонил докачку installer".to_string()));
     }
     if !status.is_success() {
         if status.as_u16() == 404 {
-            return Err(AttemptError::Fatal("Версия Forge не найдена".to_string()));
+            return Err(AttemptError::Fatal(FailureReason::FileNotFound, "Версия Forge не найдена".to_string()));
         }
         let msg = format!("HTTP {status} при запросе Forge installer");
         return Err(if status.is_server_error() || status.as_u16() == 429 {
-            AttemptError::Retry(msg)
+            AttemptError::Retry(FailureReason::from_status(status.as_u16()), msg)
         } else {
-            AttemptError::Fatal(msg)
+            AttemptError::Fatal(FailureReason::from_status(status.as_u16()), msg)
         });
     }
 
@@ -297,7 +304,7 @@ async fn download_forge_installer_attempt(
         .to_string();
     log_to_console(app, &format!("[Forge] Content-Type installer: {ct}"));
     if ct.to_ascii_lowercase().starts_with("text/html") {
-        return Err(AttemptError::Fatal("Версия Forge не найдена".to_string()));
+        return Err(AttemptError::Fatal(FailureReason::InvalidData, "Версия Forge не найдена".to_string()));
     }
 
     if status.as_u16() != 206 {
@@ -306,20 +313,20 @@ async fn download_forge_installer_attempt(
     let content_len = resp.content_length().unwrap_or(0);
     let expected_total = if content_len == 0 { 0 } else { buf.len() as u64 + content_len };
     if expected_total != 0 && expected_total < FORGE_INSTALLER_MIN_BYTES {
-        return Err(AttemptError::Fatal("Версия Forge не найдена".to_string()));
+        return Err(AttemptError::Fatal(FailureReason::InvalidData, "Версия Forge не найдена".to_string()));
     }
 
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-            return Err(AttemptError::Fatal(CANCELLED_MSG.to_string()));
+            return Err(AttemptError::Fatal(FailureReason::Cancelled, CANCELLED_MSG.to_string()));
         }
-        let chunk = chunk.map_err(|e| AttemptError::Retry(format!("Ошибка чтения потока: {e}")))?;
+        let chunk = chunk.map_err(|e| AttemptError::Retry(FailureReason::from_request(&e), format!("Ошибка чтения потока: {e}")))?;
         buf.extend_from_slice(&chunk);
     }
 
     if expected_total > 0 && buf.len() as u64 != expected_total {
-        return Err(AttemptError::Retry(format!(
+        return Err(AttemptError::Retry(FailureReason::IncompleteDownload, format!(
             "Installer получен не полностью ({} из {expected_total} байт)",
             buf.len()
         )));
@@ -332,25 +339,26 @@ async fn download_forge_installer_attempt(
         let mut out = Vec::new();
         decoder
             .read_to_end(&mut out)
-            .map_err(|e| AttemptError::Fatal(format!("Ошибка распаковки gzip (Forge installer): {e}")))?;
+            .map_err(|e| AttemptError::Fatal(FailureReason::InvalidData, format!("Ошибка распаковки gzip (Forge installer): {e}")))?;
         raw = out;
     }
 
     if (raw.len() as u64) < FORGE_INSTALLER_MIN_BYTES || !raw.starts_with(b"PK") {
         return Err(AttemptError::Fatal(
+            FailureReason::InvalidData,
             "Сервер вернул не jar-файл Forge installer (возможно, страница-заглушка)".to_string(),
         ));
     }
 
     if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-        return Err(AttemptError::Fatal(CANCELLED_MSG.to_string()));
+        return Err(AttemptError::Fatal(FailureReason::Cancelled, CANCELLED_MSG.to_string()));
     }
 
     let tmp_path = path.with_extension("part");
     let mut guard = TmpFileGuard::new(tmp_path.clone());
     tokio::fs::write(&tmp_path, &raw)
         .await
-        .map_err(|e| AttemptError::Fatal(format!("Ошибка записи: {e}")))?;
+        .map_err(|e| AttemptError::Fatal(FailureReason::from_write(&e), format!("Ошибка записи: {e}")))?;
 
     let downloaded = raw.len() as u64;
     total_done.fetch_add(downloaded, Ordering::SeqCst);
@@ -367,7 +375,7 @@ async fn download_forge_installer_attempt(
     let _ = tokio::fs::remove_file(path).await;
     tokio::fs::rename(&tmp_path, path)
         .await
-        .map_err(|e| AttemptError::Fatal(format!("Не удалось переместить файл: {e}")))?;
+        .map_err(|e| AttemptError::Fatal(FailureReason::from_write(&e), format!("Не удалось переместить файл: {e}")))?;
     guard.disarm();
     Ok(downloaded)
 }
@@ -386,16 +394,19 @@ pub(crate) async fn download_file_checked(
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
+            .inspect_err(|e| launcher_log::record("installation", "creating download directory", FailureReason::from_write(e)))
             .map_err(|e| format!("Не удалось создать папку: {e}"))?;
     }
 
     if !crate::infra::network::is_online().await {
+        launcher_log::record("installation", "downloading game file", FailureReason::Network);
         return Err(format!("{}: {url}", crate::infra::network::OFFLINE_ERR));
     }
 
     let urls = crate::services::game::mirrors::candidates(url);
     let has_fallback = urls.len() > 1;
     let mut errors: Vec<String> = Vec::new();
+    let mut last_reason = FailureReason::Unknown;
     for (idx, candidate) in urls.iter().enumerate() {
         let is_last = idx + 1 == urls.len();
         let fail_fast = has_fallback && !is_last;
@@ -424,7 +435,8 @@ pub(crate) async fn download_file_checked(
                 crate::services::game::mirrors::note_success(candidate);
                 return Ok(n);
             }
-            Err((msg, status)) => {
+            Err((msg, status, reason)) => {
+                last_reason = reason;
                 errors.push(msg);
                 if CANCEL_DOWNLOAD.load(Ordering::SeqCst)
                     || !crate::services::game::mirrors::worth_trying_next(status)
@@ -437,6 +449,9 @@ pub(crate) async fn download_file_checked(
                 }
             }
         }
+    }
+    if last_reason != FailureReason::Cancelled && !CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
+        launcher_log::record("installation", "downloading game file", last_reason);
     }
     Err(errors.join("; "))
 }
@@ -451,12 +466,12 @@ async fn download_file_from(
     total_size: u64,
     total_done: Arc<AtomicU64>,
     retries: usize,
-) -> Result<u64, (String, Option<u16>)> {
+) -> Result<u64, (String, Option<u16>, FailureReason)> {
     let retries = retries.max(1);
     let mut attempt: usize = 0;
     loop {
         if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
-            return Err((CANCELLED_MSG.to_string(), Some(LOCAL_ERROR)));
+            return Err((CANCELLED_MSG.to_string(), Some(LOCAL_ERROR), FailureReason::Cancelled));
         }
 
         if path.exists() {
@@ -467,7 +482,7 @@ async fn download_file_from(
             if meta_len == 0 {
                 let _ = tokio::fs::remove_file(path).await;
             } else if let Some(expected) = expected_sha1.as_ref() {
-                let actual = sha1_hex_of_file(path).await.map_err(|e| (e, Some(LOCAL_ERROR)))?;
+                let actual = sha1_hex_of_file(path).await.map_err(|e| (e, Some(LOCAL_ERROR), FailureReason::Unknown))?;
                 if actual.eq_ignore_ascii_case(expected) {
                     return Ok(0);
                 }
@@ -491,12 +506,12 @@ async fn download_file_from(
         .await
         {
             Ok(n) => return Ok(n),
-            Err(AttemptError::Fatal(e)) => return Err((e, Some(LOCAL_ERROR))),
-            Err(AttemptError::FatalStatus(status, e)) => return Err((e, Some(status))),
-            Err(AttemptError::Retry(e)) => {
+            Err(AttemptError::Fatal(reason, e)) => return Err((e, Some(LOCAL_ERROR), reason)),
+            Err(AttemptError::FatalStatus(status, e)) => return Err((e, Some(status), FailureReason::from_status(status))),
+            Err(AttemptError::Retry(reason, e)) => {
                 attempt += 1;
                 if attempt >= retries {
-                    return Err((e, None));
+                    return Err((e, None, reason));
                 }
                 eprintln!("[Download] {e} — повтор {attempt}/{}", retries - 1);
                 tokio::time::sleep(retry_delay(attempt - 1)).await;
@@ -529,7 +544,7 @@ async fn download_attempt(
         .get(url)
         .send()
         .await
-        .map_err(|e| AttemptError::Retry(format!("Ошибка загрузки {url}: {e}")))?;
+        .map_err(|e| AttemptError::Retry(FailureReason::from_request(&e), format!("Ошибка загрузки {url}: {e}")))?;
 
     let status = resp.status();
     if !status.is_success() {
@@ -540,7 +555,7 @@ async fn download_attempt(
         let body: String = body.chars().take(300).collect();
         let msg = format!("HTTP {status} для {url}: {body}");
         return Err(if is_retryable_status(status.as_u16(), attempt) {
-            AttemptError::Retry(msg)
+            AttemptError::Retry(FailureReason::from_status(status.as_u16()), msg)
         } else {
             AttemptError::FatalStatus(status.as_u16(), msg)
         });
@@ -548,7 +563,7 @@ async fn download_attempt(
 
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
-        .map_err(|e| AttemptError::Fatal(format!("Не удалось создать файл: {e}")))?;
+        .map_err(|e| AttemptError::Fatal(FailureReason::from_write(&e), format!("Не удалось создать файл: {e}")))?;
 
     let content_len = resp.content_length().unwrap_or(0);
     let effective_total = if total_size > 0 { total_size } else { content_len };
@@ -598,18 +613,18 @@ async fn download_attempt(
     while let Some(chunk) = stream.next().await {
         if CANCEL_DOWNLOAD.load(Ordering::SeqCst) {
             rollback(counted);
-            return Err(AttemptError::Fatal(CANCELLED_MSG.to_string()));
+            return Err(AttemptError::Fatal(FailureReason::Cancelled, CANCELLED_MSG.to_string()));
         }
         let chunk = match chunk {
             Ok(c) => c,
             Err(e) => {
                 rollback(counted);
-                return Err(AttemptError::Retry(format!("Обрыв загрузки {url}: {e}")));
+                return Err(AttemptError::Retry(FailureReason::from_request(&e), format!("Обрыв загрузки {url}: {e}")));
             }
         };
         if let Err(e) = tokio::io::AsyncWriteExt::write_all(&mut file, &chunk).await {
             rollback(counted);
-            return Err(AttemptError::Fatal(format!(
+            return Err(AttemptError::Fatal(FailureReason::from_write(&e), format!(
                 "Ошибка записи на диск ({}): {e}. Проверьте свободное место.",
                 tmp_path.display()
             )));
@@ -625,28 +640,28 @@ async fn download_attempt(
 
     if let Err(e) = tokio::io::AsyncWriteExt::flush(&mut file).await {
         rollback(counted);
-        return Err(AttemptError::Fatal(format!("Ошибка записи на диск: {e}")));
+        return Err(AttemptError::Fatal(FailureReason::from_write(&e), format!("Ошибка записи на диск: {e}")));
     }
     drop(file);
 
     if content_len > 0 && downloaded != content_len {
         rollback(counted);
-        return Err(AttemptError::Retry(format!(
+        return Err(AttemptError::Retry(FailureReason::IncompleteDownload, format!(
             "Файл {url} получен не полностью ({downloaded} из {content_len} байт)"
         )));
     }
     if downloaded == 0 && expected_sha1.is_none() {
         rollback(counted);
-        return Err(AttemptError::Retry(format!("Пустой ответ от {url}")));
+        return Err(AttemptError::Retry(FailureReason::IncompleteDownload, format!("Пустой ответ от {url}")));
     }
 
     if let Some(expected) = expected_sha1 {
         let actual = sha1_hex_of_file(&tmp_path)
             .await
-            .map_err(AttemptError::Fatal)?;
+            .map_err(|e| AttemptError::Fatal(FailureReason::Unknown, e))?;
         if !actual.eq_ignore_ascii_case(expected) {
             rollback(counted);
-            return Err(AttemptError::Retry(format!(
+            return Err(AttemptError::Retry(FailureReason::ChecksumMismatch, format!(
                 "SHA1 не совпал для {} (ожидалось {expected}, получено {actual})",
                 path.display()
             )));
@@ -686,7 +701,7 @@ async fn download_attempt(
     if path.exists() {
         return Ok(downloaded);
     }
-    Err(AttemptError::Fatal(format!(
+    Err(AttemptError::Fatal(FailureReason::from_write(&e), format!(
         "Не удалось финализировать файл: {e} (url: {url}, target: {})",
         path.display()
     )))

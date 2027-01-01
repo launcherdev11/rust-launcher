@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha512;
 use tauri::{AppHandle, Emitter};
 
-use crate::app::paths::{game_root_dir, instance_dir};
+use crate::app::paths::{game_root_dir, instance_dir, resolve_file_path};
 use crate::infra::http::{http_client, http_client_for_binary_download};
 use crate::models::events::{MrpackImportProgressPayload, EVENT_MRPACK_IMPORT_PROGRESS};
 use crate::models::profile::InstanceProfileSummary;
@@ -88,30 +88,6 @@ pub(crate) fn mrpack_game_version_and_loader(deps: &HashMap<String, String>) -> 
         "vanilla"
     };
     (game.to_string(), loader.to_string())
-}
-
-pub(crate) fn resolve_file_path(path_or_uri: &str) -> PathBuf {
-    let s = path_or_uri.trim();
-    if s.starts_with("file://") {
-        if let Ok(parsed) = url::Url::parse(s) {
-            if let Ok(path) = parsed.to_file_path() {
-                return path;
-            }
-        }
-        #[cfg(windows)]
-        let path_part = s
-            .strip_prefix("file:///")
-            .or_else(|| s.strip_prefix("file://"))
-            .unwrap_or(s);
-        #[cfg(not(windows))]
-        let path_part = s.strip_prefix("file://").unwrap_or(s);
-        let decoded = urlencoding::decode(path_part)
-            .map(|c| c.into_owned())
-            .unwrap_or_else(|_| path_part.to_string());
-        PathBuf::from(decoded.replace('/', std::path::MAIN_SEPARATOR_STR))
-    } else {
-        PathBuf::from(s)
-    }
 }
 
 enum FetchError {
@@ -445,7 +421,7 @@ pub async fn import_mrpack_as_new_profile(
 ) -> Result<InstanceProfileSummary, String> {
     emit_mrpack_progress(&app, "start", None, None, None);
 
-    let pack_path = resolve_file_path(&mrpack_path);
+    let pack_path = resolve_file_path(&mrpack_path)?;
     if !pack_path.exists() {
         return Err("Файл .mrpack не найден".to_string());
     }
@@ -620,26 +596,3 @@ pub async fn download_modrinth_file(
     )
     .await
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_file_path_keeps_plain_paths() {
-        assert_eq!(
-            resolve_file_path("  /tmp/my pack.mrpack  "),
-            PathBuf::from("/tmp/my pack.mrpack")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn resolve_file_path_decodes_unix_file_uris() {
-        assert_eq!(
-            resolve_file_path("file:///home/user/Downloads/my%20pack.mrpack"),
-            PathBuf::from("/home/user/Downloads/my pack.mrpack")
-        );
-    }
-}
-

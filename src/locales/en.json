@@ -608,6 +608,12 @@
         "pickImage": "Choose image",
         "resetVar": "Reset to default"
       },
+      "log": {
+        "label": "Launcher error log",
+        "hint": "The launcher.log file next to the executable records when an operation failed, which operation it was and the cause, if known.",
+        "open": "Open log",
+        "openFailed": "Couldn’t open launcher.log. Check write access to the launcher folder and the default app for .log files."
+      },
       "cache": {
         "label": "Launcher cache:",
         "description": "Ely avatars and temporary downloads.",
@@ -2783,6 +2789,8 @@
     },
     "downloads": {
       "openWindow": "Open in a separate window",
+      "expandQueue": "Expand download queue",
+      "collapseQueue": "Collapse download queue",
       "windowTitle": "Installations",
       "emptyTitle": "No active installations",
       "emptyHint": "Versions, modpacks and mods being downloaded right now will appear here.",

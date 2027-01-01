@@ -1,101 +1,70 @@
-use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-pub type PendingMrpackArc = Arc<Mutex<Option<String>>>;
+use crate::app::paths::resolve_file_path;
 
-#[derive(Clone, Serialize)]
-pub struct MrpackOpenEventPayload {
-    pub path: String,
-}
-
-pub fn pending_mrpack_new() -> PendingMrpackArc {
-    Arc::new(Mutex::new(None))
-}
-
-fn path_from_cli_arg(arg: &str) -> Option<PathBuf> {
-    let s = arg.trim();
-    if s.is_empty() || s.starts_with('-') {
-        return None;
-    }
-    let s = s
-        .strip_prefix('"')
-        .and_then(|inner| inner.strip_suffix('"'))
-        .unwrap_or(s)
-        .trim();
-    if s.is_empty() {
-        return None;
-    }
-    
-    if matches!(s.get(..5), Some(head) if head.eq_ignore_ascii_case("file:")) {
-        if let Ok(u) = url::Url::parse(s) {
-            if u.scheme() == "file" {
-                return u.to_file_path().ok();
-            }
-        }
-        return None;
-    }
-    Some(PathBuf::from(s))
-}
+#[derive(Default)]
+pub struct PendingMrpacks(Mutex<Vec<String>>);
 
 pub fn is_mrpack_path(path: &Path) -> bool {
     path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("mrpack"))
-        .unwrap_or(false)
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mrpack"))
 }
 
-pub fn first_mrpack_from_cli_args(args: impl Iterator<Item = String>) -> Option<PathBuf> {
-    for arg in args {
-        let p = path_from_cli_arg(&arg)?;
-        if is_mrpack_path(&p) {
-            return Some(p);
+pub fn mrpacks_from_args(args: impl IntoIterator<Item = String>) -> impl Iterator<Item = PathBuf> {
+    args.into_iter().filter_map(|arg| {
+        let arg = arg.trim();
+        let arg = arg
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(arg);
+        if arg.is_empty() || arg.starts_with('-') {
+            return None;
         }
-    }
-    None
+        resolve_file_path(arg)
+            .ok()
+            .filter(|path| is_mrpack_path(path))
+    })
 }
 
-pub fn stash_argv_mrpack_if_any(pending: &PendingMrpackArc) {
-    if let Some(p) = first_mrpack_from_cli_args(std::env::args().skip(1)) {
-        if let Ok(mut g) = pending.lock() {
-            *g = Some(p.to_string_lossy().to_string());
-        }
-    }
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn stash_mrpack_path(pending: &PendingMrpackArc, path: &Path) {
-    if !is_mrpack_path(path) {
+pub fn queue_mrpacks(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    let pending = app.state::<PendingMrpacks>();
+    let mut paths = paths.into_iter().peekable();
+    if paths.peek().is_none() {
         return;
     }
-    if let Ok(mut g) = pending.lock() {
-        *g = Some(path.to_string_lossy().to_string());
-    }
-}
-
-pub fn emit_mrpack_open_request(app: &AppHandle, path: String) {
-    let _ = app.emit(
-        "mrpack-open-request",
-        MrpackOpenEventPayload { path },
-    );
-}
-
-pub fn extract_mrpack_from_os_args(args: &[String]) -> Option<PathBuf> {
-    for arg in args {
-        let p = path_from_cli_arg(arg)?;
-        if is_mrpack_path(&p) {
-            return Some(p);
-        }
-    }
-    None
+    pending
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(paths.map(|path| path.to_string_lossy().into_owned()));
+    let _ = app.emit_to("main", "mrpack-open-request", ());
 }
 
 #[tauri::command]
-pub fn take_pending_mrpack_open(pending: State<'_, PendingMrpackArc>) -> Option<String> {
-    pending
-        .inner()
-        .lock()
-        .ok()
-        .and_then(|mut g| g.take())
+pub fn take_pending_mrpacks(pending: State<'_, PendingMrpacks>) -> Vec<String> {
+    std::mem::take(&mut *pending.0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_all_packs_after_options_and_decodes_file_urls() {
+        let first = std::env::temp_dir().join("Мой пак #1.MRPACK");
+        let url = url::Url::from_file_path(&first).unwrap();
+        let args = [
+            "launcher",
+            "--option",
+            "",
+            "readme.txt",
+            url.as_str(),
+            "\"second.mrpack\"",
+        ];
+        let paths: Vec<_> = mrpacks_from_args(args.map(str::to_owned)).collect();
+        assert_eq!(paths, [first, PathBuf::from("second.mrpack")]);
+    }
 }

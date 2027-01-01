@@ -32,8 +32,7 @@ type MrpackImportDeps = {
   setContentTab: Dispatch<SetStateAction<ContentTab>>;
   setActiveView: Dispatch<SetStateAction<ViewId>>;
   refreshItems: (id: string, tab: ContentTab) => Promise<void>;
-  openedMrpackPath: string | null;
-  onOpenedMrpackPathConsumed: (() => void) | undefined;
+  importNextOpenedMrpack?: (importPack: (path: string) => Promise<void>) => void;
   activeView: ViewId;
 };
 
@@ -50,8 +49,7 @@ export function useMrpackImport(deps: MrpackImportDeps) {
     setContentTab,
     setActiveView,
     refreshItems,
-    openedMrpackPath,
-    onOpenedMrpackPathConsumed,
+    importNextOpenedMrpack,
     activeView,
   } = deps;
 
@@ -74,7 +72,6 @@ export function useMrpackImport(deps: MrpackImportDeps) {
     const jobId = mrpackDownloadJobIdRef.current;
     if (jobId) {
       finishDownloadJob?.(jobId);
-      mrpackDownloadJobIdRef.current = null;
     }
     try {
       await invoke("cancel_download");
@@ -91,7 +88,7 @@ export function useMrpackImport(deps: MrpackImportDeps) {
       message?: string;
     };
     const onProgress = (event: { payload: ProgressPayload }) => {
-      if (!mrpackDownloadJobIdRef.current) return;
+      if (!mrpackDownloadJobIdRef.current || mrpackImportStopReasonRef.current) return;
       const payload = event.payload;
       setMrpackProgress(payload);
       const jobId = mrpackDownloadJobIdRef.current;
@@ -141,21 +138,21 @@ export function useMrpackImport(deps: MrpackImportDeps) {
         console.error(e);
       }
     }
-    if (!chosen) return;
+    if (!chosen || mrpackDownloadJobIdRef.current) return;
 
     const jobId = makeDownloadJobId?.("modpack") ?? `modpack-${Date.now()}`;
     const jobLabel =
       chosen.split(/[/\\]/).pop()?.replace(/\.(mrpack|zip)$/i, "") ?? "Modpack";
     mrpackImportStopReasonRef.current = null;
+    mrpackDownloadJobIdRef.current = jobId;
+    registerDownloadJob?.({ id: jobId, label: jobLabel, kind: "modpack" });
+    setMrpackBusy(true);
+    setMrpackProgress(null);
     try {
       await invoke("reset_download_cancel");
     } catch (e) {
       console.error(e);
     }
-    mrpackDownloadJobIdRef.current = jobId;
-    registerDownloadJob?.({ id: jobId, label: jobLabel, kind: "modpack" });
-    setMrpackBusy(true);
-    setMrpackProgress(null);
     try {
       let failedFiles = 0;
       let newProfile: InstanceProfile;
@@ -214,11 +211,10 @@ export function useMrpackImport(deps: MrpackImportDeps) {
   }
 
   useEffect(() => {
-    if (!openedMrpackPath) return;
-    const path = openedMrpackPath;
-    onOpenedMrpackPathConsumed?.();
-    void handleImportMrpack(path);
-  }, [openedMrpackPath, onOpenedMrpackPathConsumed]);
+    if (!mrpackBusy && !mrpackDownloadJobIdRef.current) {
+      importNextOpenedMrpack?.(handleImportMrpack);
+    }
+  }, [importNextOpenedMrpack, mrpackBusy]);
 
   useEffect(() => {
     if (activeView !== "import") return;

@@ -7,6 +7,36 @@ use crate::infra::fs_atomic::backup_path_for;
 use crate::models::profile::InstanceConfig;
 use crate::services::game::settings as settings_service;
 
+const RESERVED_WINDOWS_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+pub(crate) fn is_safe_component(part: &str) -> bool {
+    if part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
+        return false;
+    }
+    if part
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' | '/'))
+    {
+        return false;
+    }
+    let stem = part.split('.').next().unwrap_or(part).to_ascii_lowercase();
+    !RESERVED_WINDOWS_NAMES.contains(&stem.as_str())
+}
+
+pub fn resolve_file_path(path_or_uri: &str) -> Result<PathBuf, String> {
+    let path = path_or_uri.trim();
+    if path.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+        return url::Url::parse(path)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or_else(|| "Некорректный URI файла".to_string());
+    }
+    Ok(PathBuf::from(path))
+}
+
 //корневая папка данных лаунчера (…/16Launcher)
 pub fn launcher_data_dir() -> Result<PathBuf, String> {
     dirs::data_dir()
@@ -179,3 +209,24 @@ pub fn build_preset_icon_path(preset_id: &str) -> Result<PathBuf, String> {
     Ok(build_preset_icons_dir()?.join(format!("{preset_id}.png")))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_file_path_keeps_plain_paths() {
+        assert_eq!(
+            resolve_file_path("  /tmp/my pack.mrpack  ").unwrap(),
+            PathBuf::from("/tmp/my pack.mrpack")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_file_path_decodes_unix_file_uris() {
+        assert_eq!(
+            resolve_file_path("file:///home/user/Downloads/my%20pack.mrpack").unwrap(),
+            PathBuf::from("/home/user/Downloads/my pack.mrpack")
+        );
+    }
+}

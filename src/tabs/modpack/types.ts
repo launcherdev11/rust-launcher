@@ -174,8 +174,7 @@ export type ModpackTabProps = {
   consoleHistorySessions?: GameConsoleSession[];
   onClearConsole?: () => void;
   prepareInstallConsole?: (profileId?: string | null) => void;
-  openedMrpackPath?: string | null;
-  onOpenedMrpackPathConsumed?: () => void;
+  importNextOpenedMrpack?: (importPack: (path: string) => Promise<void>) => void;
   fillPane?: boolean;
   registerDownloadJob?: (params: {
     id: string;

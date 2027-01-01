@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use crate::app::paths::{game_root_dir, launcher_data_dir, libraries_dir, versions_dir};
+use crate::app::paths::{game_root_dir, libraries_dir, versions_dir};
 use crate::infra::http::http_client;
+use crate::infra::launcher_log::{self, FailureReason};
 use crate::infra::network::is_online;
 use crate::infra::process::hide_console;
 use crate::models::events::{
@@ -61,7 +62,13 @@ use crate::services::game::versions::get_mojang_version_url;
 
 const ELY_AUTHLIB_INJECTOR_TARGET: &str = "ely.by";
 
-fn emit_launch_stage(app: &AppHandle, stage: &str) {
+struct LaunchDiagnostic {
+    stage: &'static str,
+    reason: FailureReason,
+}
+
+fn emit_launch_stage(app: &AppHandle, diagnostic: &mut LaunchDiagnostic, stage: &'static str) {
+    diagnostic.stage = stage;
     let _ = app.emit(
         EVENT_LAUNCH_STAGE,
         LaunchStagePayload {
@@ -72,62 +79,6 @@ fn emit_launch_stage(app: &AppHandle, stage: &str) {
 
 const FRIEND_WORLD_OFFLINE_ERR: &str = "Войти в мир друга нельзя в офлайн-режиме. Войдите через Microsoft или Ely на вкладке Аккаунты.";
 const FRIEND_WORLD_NO_NETWORK_ERR: &str = "Войти в мир друга без интернета нельзя. Проверьте подключение к сети.";
-
-fn format_game_args_for_dump(args: &[String]) -> String {
-    let mut lines = Vec::with_capacity(args.len());
-    let mut i = 0usize;
-    while i < args.len() {
-        let a = &args[i];
-        let redact_next = matches!(
-            a.as_str(),
-            "--accessToken" | "--session" | "--sessionId" | "--userProperties"
-        );
-        lines.push(format!("  {a}"));
-        if redact_next && i + 1 < args.len() && !args[i + 1].starts_with('-') {
-            let val = &args[i + 1];
-            let has = !val.is_empty() && val != "offline" && val != "0";
-            lines.push(format!("  <redacted has_value={has}>"));
-            i += 2;
-            continue;
-        }
-        if a.starts_with("token:") {
-            lines.pop();
-            lines.push("  <redacted session-token>".to_string());
-        }
-        i += 1;
-    }
-    lines.join("\n")
-}
-
-fn write_launch_auth_dump(
-    game_dir: &std::path::Path,
-    version_id: &str,
-    server_address: &Option<String>,
-    auth_mode: &str,
-    user_type: &str,
-    has_access_token: bool,
-    authlib_injector: bool,
-    note: &str,
-) {
-    let dump = format!(
-        "version_id={version_id}\nserver_address={server_address:?}\nauth_mode={auth_mode}\nuser_type={user_type}\nhas_access_token={has_access_token}\nauthlib_injector={authlib_injector}\nnote={note}\n"
-    );
-    let mut dump_paths = vec![game_dir.join("mc16-last-launch-args.txt")];
-    if let Ok(data) = launcher_data_dir() {
-        dump_paths.push(data.join("mc16-last-launch-args.txt"));
-    }
-    if let Ok(root) = game_root_dir() {
-        let p = root.join("mc16-last-launch-args.txt");
-        if !dump_paths.contains(&p) {
-            dump_paths.push(p);
-        }
-    }
-    for dump_path in &dump_paths {
-        if let Err(e) = std::fs::write(dump_path, &dump) {
-            eprintln!("[Launch] failed to write {}: {e}", dump_path.display());
-        }
-    }
-}
 
 fn apply_ms_session(
     auth_name: &mut String,
@@ -220,6 +171,23 @@ pub async fn launch_game(
     world_name: Option<String>,
     playtime_account_id: Option<Uuid>,
 ) -> Result<(), String> {
+    let mut diagnostic = LaunchDiagnostic { stage: "preparation", reason: FailureReason::Unknown };
+    launch_game_inner(
+        app, version_id, version_url, server_address, world_name, playtime_account_id, &mut diagnostic,
+    )
+    .await
+    .inspect_err(|_| launcher_log::record("game launch", diagnostic.stage, diagnostic.reason))
+}
+
+async fn launch_game_inner(
+    app: AppHandle,
+    version_id: String,
+    version_url: Option<String>,
+    server_address: Option<String>,
+    world_name: Option<String>,
+    playtime_account_id: Option<Uuid>,
+    diagnostic: &mut LaunchDiagnostic,
+) -> Result<(), String> {
     let root = game_root_dir()?;
     let libs_root = libraries_dir()?;
     let vers_root = versions_dir()?;
@@ -239,7 +207,7 @@ pub async fn launch_game(
         }
     }
 
-    emit_launch_stage(&app, "version");
+    emit_launch_stage(&app, diagnostic, "version");
     let (mut detail, is_fabric) = if let Some(ref url) = version_url {
         let local_json = vers_root.join(&version_id).join(format!("{version_id}.json"));
         let local = tokio::fs::read_to_string(&local_json)
@@ -252,6 +220,7 @@ pub async fn launch_game(
                 let client = http_client(false);
                 let text = download_text_with_retries(&client, url, DEFAULT_DOWNLOAD_RETRIES).await?;
                 serde_json::from_str(&text)
+                    .inspect_err(|_| diagnostic.reason = FailureReason::InvalidData)
                     .map_err(|e| format!("Ошибка разбора описания версии: {e}"))?
             }
         };
@@ -259,18 +228,27 @@ pub async fn launch_game(
     } else {
         let version_json = vers_root.join(&version_id).join(format!("{version_id}.json"));
         let profile_path = vers_root.join(&version_id).join("profile.json");
-        if version_json.exists() {
+        let version_exists = version_json.try_exists();
+        if matches!(version_exists, Ok(true)) {
             let s = tokio::fs::read_to_string(&version_json)
                 .await
+                .inspect_err(|e| diagnostic.reason = FailureReason::from_io(e))
                 .map_err(|e| format!("Ошибка чтения version.json: {e}"))?;
             let d: VersionDetail = serde_json::from_str(&s)
+                .inspect_err(|_| diagnostic.reason = FailureReason::InvalidData)
                 .map_err(|e| format!("Ошибка разбора version.json: {e}"))?;
             (d, false)
-        } else if profile_path.exists() {
+        } else if profile_path.try_exists()
+            .map_err(|e| {
+                diagnostic.reason = FailureReason::from_io(&e);
+                format!("Ошибка проверки profile.json: {e}")
+            })? {
             let s = tokio::fs::read_to_string(&profile_path)
                 .await
+                .inspect_err(|e| diagnostic.reason = FailureReason::from_io(e))
                 .map_err(|e| format!("Ошибка чтения profile.json: {e}"))?;
             let profile: FabricProfile = serde_json::from_str(&s)
+                .inspect_err(|_| diagnostic.reason = FailureReason::InvalidData)
                 .map_err(|e| format!("Ошибка разбора profile.json: {e}"))?;
             let mojang_detail =
                 load_parent_version_detail(&vers_root, &profile.inherits_from).await?;
@@ -309,6 +287,9 @@ pub async fn launch_game(
             ensure_fabric_intermediary_library(&mut detail.libraries, &profile.inherits_from);
             (detail, true)
         } else {
+            diagnostic.reason = version_exists.as_ref().err()
+                .map(FailureReason::from_io)
+                .unwrap_or(FailureReason::FileNotFound);
             return Err("Версия не установлена или не найдена. Сначала установите.".to_string());
         }
     };
@@ -375,14 +356,20 @@ pub async fn launch_game(
             })?;
         }
     }
-    if detail.downloads.is_some() && !jar_path.is_file() {
-        return Err("Версия не установлена. Сначала нажмите «Установить».".to_string());
-    }
-    if is_fabric && !jar_path.is_file() {
-        let base = inherits_for_jar.unwrap_or(&version_id);
-        return Err(format!(
-            "Не найден client.jar для Fabric (ожидался «{base}.jar» или «{version_id}.jar» в папке игры). Переустановите версию."
-        ));
+    if detail.downloads.is_some() || is_fabric {
+        let metadata = jar_path.metadata();
+        if !metadata.as_ref().is_ok_and(|m| m.is_file()) {
+            diagnostic.reason = metadata.as_ref().err()
+                .map(FailureReason::from_io)
+                .unwrap_or(FailureReason::InvalidData);
+            if detail.downloads.is_some() {
+                return Err("Версия не установлена. Сначала нажмите «Установить».".to_string());
+            }
+            let base = inherits_for_jar.unwrap_or(&version_id);
+            return Err(format!(
+                "Не найден client.jar для Fabric (ожидался «{base}.jar» или «{version_id}.jar» в папке игры). Переустановите версию."
+            ));
+        }
     }
 
     let os_name = current_os_name();
@@ -397,13 +384,9 @@ pub async fn launch_game(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && join_address.is_none());
     if join_world.is_some() && !supports_quick_play {
+        diagnostic.reason = FailureReason::IncompatibleVersion;
         return Err("Сразу открыть мир можно только в Minecraft 1.20 и новее.".to_string());
     }
-
-    eprintln!(
-        "[Launch] server_address(raw)={:?} join_address={:?}",
-        server_address, join_address
-    );
 
     let features = if join_address.is_some() && supports_quick_play {
         GameFeatures::for_multiplayer_join()
@@ -411,7 +394,7 @@ pub async fn launch_game(
         GameFeatures::full()
     };
 
-    emit_launch_stage(&app, "libraries");
+    emit_launch_stage(&app, diagnostic, "libraries");
     let is_forge = is_forge_profile(&version_id, &detail.main_class, &detail.libraries);
     ensure_library_artifacts_present_for_launch(
         &app,
@@ -511,6 +494,7 @@ pub async fn launch_game(
         .to_str()
         .ok_or("Путь к папке игры не в UTF-8")?;
     if let Err(e) = std::fs::create_dir_all(&game_dir) {
+        diagnostic.reason = FailureReason::from_write(&e);
         return Err(format!(
             "Не удалось создать папку сборки/игры: {} — {e}",
             game_dir.display()
@@ -519,6 +503,7 @@ pub async fn launch_game(
     if is_fabric {
         let remapped_root = game_dir.join(".fabric").join("remappedJars");
         if let Err(e) = std::fs::create_dir_all(&remapped_root) {
+            diagnostic.reason = FailureReason::from_write(&e);
             return Err(format!(
                 "Не удалось подготовить папки Fabric (remappedJars): {} — {e}",
                 remapped_root.display()
@@ -527,6 +512,7 @@ pub async fn launch_game(
     }
     let natives_dir = vers_root.join(&version_id).join("natives");
     std::fs::create_dir_all(&natives_dir)
+        .inspect_err(|e| diagnostic.reason = FailureReason::from_write(e))
         .map_err(|e| format!("Не удалось создать папку natives при запуске: {e}"))?;
     for lib in &detail.libraries {
         if !library_applies(lib, os_name) {
@@ -620,7 +606,7 @@ pub async fn launch_game(
     let mut assets_str_owned = assets_root.to_string_lossy().into_owned();
     if let Some(ref asset_index) = detail.asset_index {
         let client = http_client(false);
-        emit_launch_stage(&app, "assets");
+        emit_launch_stage(&app, diagnostic, "assets");
         ensure_assets_for_launch(&client, asset_index, &root, &app, &version_id, &game_dir).await;
         let legacy = assets_root.join("virtual").join("legacy");
         let index_is_virtual = std::fs::read_to_string(
@@ -648,6 +634,7 @@ pub async fn launch_game(
         eprintln!("[Launch] Не удалось обновить сессию Ely.by, запускаем с текущей: {e}");
     }
 
+    diagnostic.stage = "account";
     let profile = get_profile().unwrap_or_default();
     let is_friend_world_join = server_address
         .as_ref()
@@ -739,7 +726,7 @@ pub async fn launch_game(
         let mut ms_refresh_error: Option<String> = None;
 
         if should_refresh_ms {
-            emit_launch_stage(&app, "account");
+            emit_launch_stage(&app, diagnostic, "account");
             match ensure_ms_minecraft_session().await {
                 Ok(Some((mc_name, mc_uuid, mc_access_token))) => {
                     if let Ok(mut p) = get_profile() {
@@ -765,16 +752,6 @@ pub async fn launch_game(
                 Err(e) => {
                     eprintln!("[Launch] ensure_ms_minecraft_session: {e}");
                     ms_refresh_error = Some(e);
-                    write_launch_auth_dump(
-                        &game_dir,
-                        &version_id,
-                        &server_address,
-                        "microsoft",
-                        "msa",
-                        false,
-                        false,
-                        "ms_refresh_failed_try_validate_cache",
-                    );
                 }
             }
         }
@@ -814,20 +791,6 @@ pub async fn launch_game(
         }
 
         if should_refresh_ms && !auth_is_mojang {
-            write_launch_auth_dump(
-                &game_dir,
-                &version_id,
-                &server_address,
-                "microsoft",
-                "msa",
-                false,
-                false,
-                if is_friend_world_join {
-                    "blocked_friend_world_ms_refresh_failed"
-                } else {
-                    "blocked_ms_session_unavailable"
-                },
-            );
             if ms_refresh_error.as_deref() == Some(MS_NO_JAVA_PROFILE_ERR) {
                 return Err(MS_NO_JAVA_PROFILE_ERR.to_string());
             }
@@ -851,16 +814,7 @@ pub async fn launch_game(
     let has_access_token = auth_token != "offline" && !auth_token.is_empty();
 
     if is_friend_world_join && auth_mode == "offline" {
-        write_launch_auth_dump(
-            &game_dir,
-            &version_id,
-            &server_address,
-            auth_mode,
-            &user_type,
-            has_access_token,
-            false,
-            "blocked_friend_world_offline",
-        );
+        diagnostic.reason = if online { FailureReason::SignInRequired } else { FailureReason::Network };
         return Err(if online {
             FRIEND_WORLD_OFFLINE_ERR
         } else {
@@ -880,27 +834,12 @@ pub async fn launch_game(
                 authlib_injector_path = Some(path);
             }
             Err(e) => {
-                write_launch_auth_dump(
-                    &game_dir,
-                    &version_id,
-                    &server_address,
-                    auth_mode,
-                    &user_type,
-                    has_access_token,
-                    false,
-                    if is_friend_world_join {
-                        "blocked_friend_world_authlib_missing"
-                    } else {
-                        "blocked_ely_authlib_missing"
-                    },
-                );
                 return Err(format!(
                     "Для аккаунта Ely.by нужен authlib-injector: {e}"
                 ));
             }
         }
     }
-    let authlib_injector = authlib_injector_path.is_some();
 
     let libs_dir_str = libs_root
         .to_str()
@@ -935,7 +874,7 @@ pub async fn launch_game(
             (major, component.to_string())
         }
     };
-    emit_launch_stage(&app, "java");
+    emit_launch_stage(&app, diagnostic, "java");
     let default_java_path =
         match crate::java_runtime::ensure_java_runtime(java_major, &java_component).await {
             Ok(path) => path,
@@ -954,6 +893,7 @@ pub async fn launch_game(
                         path
                     }
                     None if !online => {
+                        diagnostic.reason = FailureReason::Network;
                         return Err(format!(
                             "Java {java_major} ещё не скачана, а без интернета её не загрузить. \
                              Подключитесь к сети один раз или укажите путь к Java в настройках."
@@ -1110,6 +1050,7 @@ pub async fn launch_game(
             .collect::<Vec<String>>()
     };
 
+    diagnostic.stage = "launch arguments";
     let mut applied_resolution = false;
     if let Some(inst) = &instance_settings_for_launch {
         if let (Some(w), Some(h)) = (inst.resolution_width, inst.resolution_height) {
@@ -1157,69 +1098,6 @@ pub async fn launch_game(
     }
 
     {
-        let mut join_argv = Vec::new();
-        let mut i = 0usize;
-        while i < game_args.len() {
-            let a = &game_args[i];
-            if matches!(
-                a.as_str(),
-                "--quickPlayPath"
-                    | "--quickPlaySingleplayer"
-                    | "--quickPlayMultiplayer"
-                    | "--quickPlayRealms"
-                    | "--server"
-                    | "--port"
-            ) {
-                join_argv.push(a.clone());
-                if i + 1 < game_args.len() && !game_args[i + 1].starts_with("--") {
-                    join_argv.push(game_args[i + 1].clone());
-                    i += 2;
-                    continue;
-                }
-            } else if a.starts_with("${quickPlay") {
-                join_argv.push(a.clone());
-            }
-            i += 1;
-        }
-        eprintln!("[Launch] join quick-play/server args: {join_argv:?}");
-        eprintln!(
-            "[Launch] auth_mode={auth_mode} user_type={user_type} has_access_token={has_access_token} authlib_injector={authlib_injector}"
-        );
-        let dump = format!(
-            "version_id={version_id}\nserver_address={server_address:?}\njoin_address={join_address:?}\ngame_dir={game_dir_str}\nauth_mode={auth_mode}\nuser_type={user_type}\nhas_access_token={has_access_token}\nauthlib_injector={authlib_injector}\nfeatures.has_quick_plays_support={}\nfeatures.is_quick_play_multiplayer={}\nfeatures.is_quick_play_singleplayer={}\n\ngame_args:\n{}\n",
-            features.has_quick_plays_support,
-            features.is_quick_play_multiplayer,
-            features.is_quick_play_singleplayer,
-            format_game_args_for_dump(&game_args),
-        );
-
-        let mut dump_paths = vec![game_dir.join("mc16-last-launch-args.txt")];
-        if let Ok(data) = launcher_data_dir() {
-            dump_paths.push(data.join("mc16-last-launch-args.txt"));
-        }
-        if let Ok(root) = game_root_dir() {
-            let p = root.join("mc16-last-launch-args.txt");
-            if !dump_paths.contains(&p) {
-                dump_paths.push(p);
-            }
-        }
-        for dump_path in &dump_paths {
-            if let Err(e) = std::fs::write(dump_path, &dump) {
-                eprintln!(
-                    "[Launch] failed to write {}: {e}",
-                    dump_path.display()
-                );
-            } else {
-                eprintln!(
-                    "[Launch] wrote argv dump → {}",
-                    dump_path.display()
-                );
-            }
-        }
-        let dump_path = dump_paths
-            .last()
-            .cloned()
-            .unwrap_or_else(|| game_dir.join("mc16-last-launch-args.txt"));
         let has_sp = game_args.iter().any(|a| a == "--quickPlaySingleplayer");
         let has_mp = game_args.iter().any(|a| a == "--quickPlayMultiplayer");
         let has_server = game_args.iter().any(|a| a == "--server");
@@ -1227,18 +1105,15 @@ pub async fn launch_game(
         if has_sp || has_placeholder {
             return Err(format!(
                 "Внутренняя ошибка запуска: в argv остался singleplayer/placeholder quick-play \
-                 (sp={has_sp}, placeholder={has_placeholder}). Смотрите {}",
-                dump_path.display()
+                 (sp={has_sp}, placeholder={has_placeholder})."
             ));
         }
         if join_address.is_some() && !has_mp && !has_server {
-            return Err(format!(
-                "Внутренняя ошибка запуска: нет --quickPlayMultiplayer/--server при join. Смотрите {}",
-                dump_path.display()
-            ));
+            return Err("Внутренняя ошибка запуска: нет --quickPlayMultiplayer/--server при join.".to_string());
         }
     }
 
+    diagnostic.stage = "configuring Java";
     let mut java_settings = instance_settings_for_launch
         .as_ref()
         .and_then(|s| s.java_settings.clone())
@@ -1303,6 +1178,7 @@ pub async fn launch_game(
         crate::services::java::detect::detect_java_major_version(&java_path)
     {
         if actual_java_major < java_major {
+            diagnostic.reason = FailureReason::IncompatibleVersion;
             return Err(format!(
                 "Для Minecraft {effective_jar_version} нужна Java {java_major}, а для запуска выбрана Java {actual_java_major}. \
                  Проверьте путь к Java в настройках — для Fabric/Forge используется встроенная Java Mojang."
@@ -1347,6 +1223,7 @@ pub async fn launch_game(
     let _jar_path_str = jar_path.to_str().ok_or("Путь к jar не в UTF-8")?;
 
     if let Err(e) = std::fs::metadata(&java_path) {
+        diagnostic.reason = FailureReason::from_io(&e);
         if e.kind() == ErrorKind::PermissionDenied {
             return Err(format!(
                 "Нет доступа к Java (os error 13): {}. Добавьте в исключения антивируса или запустите от имени администратора.",
@@ -1355,7 +1232,9 @@ pub async fn launch_game(
         }
         return Err(format!("Java не найдена или недоступна: {} — {e}", java_path.display()));
     }
+    diagnostic.stage = "checking game directory";
     if let Err(e) = std::fs::metadata(&game_dir_str) {
+        diagnostic.reason = FailureReason::from_io(&e);
         if e.kind() == ErrorKind::PermissionDenied {
             return Err(format!(
                 "Нет доступа к папке игры (os error 13): {}. Перенесите игру в доступную папку или выдайте разрешения приложению.",
@@ -1365,7 +1244,9 @@ pub async fn launch_game(
         return Err(format!("Папка игры недоступна: {} — {e}", game_dir_str));
     }
 
+    diagnostic.stage = "checking for a running game";
     if is_our_game_process_alive() {
+        diagnostic.reason = FailureReason::AlreadyRunning;
         return Err(
             "Игра уже запущена из этого лаунчера. Сначала остановите её.".to_string(),
         );
@@ -1376,6 +1257,7 @@ pub async fn launch_game(
         Ordering::SeqCst,
     );
 
+    diagnostic.stage = "configuring launch hooks";
     let launch_hooks = launch_hooks::hooks_for_launch(playtime_profile_id.as_deref());
     let hook_env: Vec<(String, String)> = launch_hooks
         .env_vars
@@ -1408,8 +1290,9 @@ pub async fn launch_game(
         env_vars: hook_env,
     });
 
-    emit_launch_stage(&app, "starting");
+    emit_launch_stage(&app, diagnostic, "starting");
     if let (Some(line), Some(ctx)) = (launch_hooks.pre_launch_command.clone(), hook_context.clone()) {
+        diagnostic.stage = "running the pre-launch hook";
         let hook_app = app.clone();
         tokio::task::spawn_blocking(move || launch_hooks::run_pre_launch(&hook_app, &line, &ctx))
             .await
@@ -1418,7 +1301,9 @@ pub async fn launch_game(
 
     let mut rank_baseline = crate::services::game::world_stats::begin_session(&game_dir, &auth_uuid);
 
+    diagnostic.stage = "starting the game process";
     let mut child = cmd.spawn().map_err(|e| {
+        diagnostic.reason = FailureReason::from_io(&e);
         if let Some(program) = wrapper_program.as_deref() {
             return format!("{}{program}: {e}", launch_hooks::WRAPPER_FAILED_PREFIX);
         }

@@ -7,29 +7,11 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function attr(attrs: string, name: string): string | null {
-  const quoted = new RegExp(`\\b${name}\\s*=\\s*(['"])(.*?)\\1`, "i").exec(attrs);
-  if (quoted) return quoted[2];
-  const bare = new RegExp(`\\b${name}\\s*=\\s*([^\\s>]+)`, "i").exec(attrs);
-  return bare?.[1] ?? null;
-}
-
 function safeHttpUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!/^https?:\/\//i.test(trimmed)) return null;
-  if (/^\s*javascript:/i.test(trimmed)) return null;
   return trimmed;
-}
-
-function sanitizeImgTag(attrs: string): string {
-  const src = safeHttpUrl(attr(attrs, "src"));
-  if (!src) return "";
-  const alt = attr(attrs, "alt") ?? "";
-  const width = attr(attrs, "width");
-  const widthAttr =
-    width && /^\d{1,4}$/.test(width) ? ` width="${width}"` : "";
-  return `<img alt="${escapeHtml(alt)}" src="${escapeHtml(src)}"${widthAttr} class="mods-desc-img" loading="lazy" />`;
 }
 
 const DROP_CONTENT_TAGS = new Set([
@@ -124,71 +106,35 @@ function sanitizeNode(node: Node): string {
 }
 
 function sanitizeFragment(html: string): string {
-  if (typeof DOMParser === "undefined") {
+  if (typeof document === "undefined") {
     return escapeHtml(html);
   }
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  return Array.from(doc.body.childNodes).map(sanitizeNode).join("");
-}
-
-function sanitizeHtml(html: string): string {
-  return sanitizeFragment(html);
-}
-
-const SLOT_RE = /\uE000(\d+)\uE001/g;
-
-function restoreSlots(html: string, slots: string[]): string {
-  let out = html;
-  for (let pass = 0; pass < 8; pass++) {
-    if (!SLOT_RE.test(out)) break;
-    SLOT_RE.lastIndex = 0;
-    out = out.replace(SLOT_RE, (_m, idx: string) => slots[Number(idx)] ?? "");
-  }
-  return out;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return Array.from(template.content.childNodes).map(sanitizeNode).join("");
 }
 
 function protectHtmlBlocks(md: string): { text: string; slots: string[] } {
   const slots: string[] = [];
   const park = (fragment: string) => {
     const i = slots.length;
-    slots.push(sanitizeFragment(fragment));
+    slots.push(fragment);
     return `\uE000${i}\uE001`;
   };
 
   let text = md.replace(/\r\n/g, "\n");
 
   text = text.replace(
-    /\[<img\b([^>]*)\/?>\]\((https?:[^)\s]+)\)/gi,
-    (_m, attrs: string, href: string) => {
-      const img = sanitizeImgTag(attrs);
-      const safe = safeHttpUrl(href);
-      if (!img || !safe) return img || "";
-      return park(
-        `<a href="${escapeHtml(safe)}" target="_blank" rel="noreferrer noopener" class="mods-desc-link">${img}</a>`,
-      );
-    },
+    /\[(<img\b[^>]*>)\]\((https?:[^)\s]+)\)/gi,
+    (_m, img: string, href: string) => `<a href="${escapeHtml(href)}">${img}</a>`,
   );
-
-  text = text.replace(
-    /<(p|div|center|span)\b[^>]*>[\s\S]*?<\/\1>/gi,
-    (m) => park(m),
-  );
-
-  text = text.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, (m) => park(m));
-  text = text.replace(/<(img|br|hr)\b[^>]*\/?>/gi, (m) => park(m));
+  text = text.replace(/<(p|div|center|span|a)\b[^>]*>[\s\S]*?<\/\1>|<(?:img|br|hr)\b[^>]*>/gi, park);
 
   return { text, slots };
 }
 
 function inlineMd(text: string): string {
-  const pieces: string[] = [];
-  const withHoles = text.replace(SLOT_RE, (m) => {
-    const i = pieces.length;
-    pieces.push(m);
-    return `\uE010${i}\uE011`;
-  });
-
-  let s = escapeHtml(withHoles);
+  let s = escapeHtml(text);
   s = s.replace(
     /!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,
     '<img alt="$1" src="$2" class="mods-desc-img" loading="lazy" />',
@@ -200,17 +146,14 @@ function inlineMd(text: string): string {
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-  s = s.replace(/\uE010(\d+)\uE011/g, (_m, idx: string) => pieces[Number(idx)] ?? "");
   return s;
 }
 
-function simpleMarkdownToHtml(md: string): string {
+function markdownBlocks(md: string): string {
   const { text, slots } = protectHtmlBlocks(md);
   const lines = text.split("\n");
   const html: string[] = [];
   let inList = false;
-  let inCode = false;
-  let codeBuf: string[] = [];
 
   const closeList = () => {
     if (inList) {
@@ -220,24 +163,6 @@ function simpleMarkdownToHtml(md: string): string {
   };
 
   for (const raw of lines) {
-    if (raw.trim().startsWith("```")) {
-      if (inCode) {
-        html.push(
-          `<pre class="mods-desc-pre"><code>${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
-        );
-        codeBuf = [];
-        inCode = false;
-      } else {
-        closeList();
-        inCode = true;
-      }
-      continue;
-    }
-    if (inCode) {
-      codeBuf.push(raw);
-      continue;
-    }
-
     if (/^\s*\uE000\d+\uE001\s*$/.test(raw)) {
       closeList();
       html.push(raw.trim());
@@ -272,13 +197,30 @@ function simpleMarkdownToHtml(md: string): string {
     html.push(`<p>${inlineMd(raw)}</p>`);
   }
 
-  if (inCode) {
-    html.push(
-      `<pre class="mods-desc-pre"><code>${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
-    );
-  }
   closeList();
-  return restoreSlots(html.join("\n"), slots);
+  return html.join("\n").replace(/\uE000(\d+)\uE001/g, (_m, idx) => slots[Number(idx)] ?? "");
+}
+
+function simpleMarkdownToHtml(md: string): string {
+  const blocks: string[] = [];
+  let lines: string[] = [];
+  let inCode = false;
+  const flush = () => {
+    const text = lines.join("\n");
+    if (inCode) blocks.push(`<pre><code>${escapeHtml(text)}</code></pre>`);
+    else if (lines.length) blocks.push(markdownBlocks(text));
+    lines = [];
+  };
+  for (const line of md.split(/\r?\n/)) {
+    if (line.trim().startsWith("```")) {
+      flush();
+      inCode = !inCode;
+    } else {
+      lines.push(line);
+    }
+  }
+  flush();
+  return blocks.join("\n");
 }
 
 type DescriptionBodyProps = {
@@ -291,8 +233,7 @@ export function DescriptionBody({ body, format }: DescriptionBodyProps) {
     return <p className="text-sm text-white/50">—</p>;
   }
 
-  const html =
-    format === "html" ? sanitizeHtml(body) : simpleMarkdownToHtml(body);
+  const html = sanitizeFragment(format === "html" ? body : simpleMarkdownToHtml(body));
 
   return (
     <div

@@ -87,9 +87,7 @@ patch_one() {
   cp "$HOOK_SRC" "$app_dir/apprun-hooks/wayland-compat.sh"
   chmod +x "$app_dir/apprun-hooks/wayland-compat.sh"
 
-  # linuxdeploy AppRun sources every file in apprun-hooks/; ensure our hook is loaded.
   if [[ -f "$app_dir/AppRun" ]] && ! grep -q 'wayland-compat.sh' "$app_dir/AppRun" 2>/dev/null; then
-    # AppRun from linuxdeploy already loops apprun-hooks; nothing else needed.
     true
   fi
 
